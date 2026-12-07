@@ -39,9 +39,9 @@ Windows 桌面上的一个小球，点一下就在当前 DSH 会话里说话。
 
 ## 安装
 
-**方式一：dsh-market 插件市场**（收录后）
+**方式一：dshmarket 插件市场**（收录后）
 
-先把这个市场本身装上，一次就好：
+先装上 **dshmarket**（<https://dshmarket.com>），一次就好：
 
 ```powershell
 dsh plugin --profile web add dshmarket

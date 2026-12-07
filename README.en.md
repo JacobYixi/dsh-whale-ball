@@ -39,9 +39,9 @@ This is a **fork of [han8421/dsh-desktop-ball](https://github.com/han8421/dsh-de
 
 ## Install
 
-**Option 1: the dsh-market plugin market** (once listed)
+**Option 1: the dshmarket plugin market** (once listed)
 
-Install the market itself first — one command:
+Install **dshmarket** first (<https://dshmarket.com>) — one command:
 
 ```powershell
 dsh plugin --profile web add dshmarket
