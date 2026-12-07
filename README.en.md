@@ -1,85 +1,233 @@
 # Whale-tail Ball · dsh-whale-ball
 
-A tiny floating ball for Windows that puts the DSH session you are already in one click away.
+A small ball on your Windows desktop: click it and you are talking in your current DSH session.
 
-It is **not** a separate chat client: the ball shows the same DSH session — same model, same permission mode, same reasoning effort, same approval cards, same balance. Closing the ball does not stop your tasks; closing DSH removes the ball.
+It is not a separate chat client — the ball runs the very DSH session you are already using, so model, permissions, reasoning effort, approval cards and balance all come from DSH itself. **Closing the ball does not interrupt a task; only closing DSH makes it disappear.**
 
-![The ball](https://raw.githubusercontent.com/JacobYixi/dsh-whale-ball/main/screenshots/ball.png)
+This document describes **1.1.0** (the second batch after `1.0.0`: focus timer, approval and question bubbles, screenshots, main-window hand-off, update check).
 
-The expanded panel (both images are rendered from the real styles with placeholder content, not a real conversation):
+![The ball on the desktop](https://raw.githubusercontent.com/JacobYixi/dsh-whale-ball/main/screenshots/ball.png)
+
+The expanded panel (rendered with the real styles; the conversation is a sample, not a real session):
 
 | Light | Dark (Midnight skin) |
 | --- | --- |
-| ![panel](https://raw.githubusercontent.com/JacobYixi/dsh-whale-ball/main/screenshots/panel-light.png) | ![dark panel](https://raw.githubusercontent.com/JacobYixi/dsh-whale-ball/main/screenshots/panel-dark.png) |
+| ![Panel](https://raw.githubusercontent.com/JacobYixi/dsh-whale-ball/main/screenshots/panel-light.png) | ![Dark panel](https://raw.githubusercontent.com/JacobYixi/dsh-whale-ball/main/screenshots/panel-dark.png) |
+
+## Demo video
+
+![Continue that conversation in the small window](https://raw.githubusercontent.com/JacobYixi/dsh-whale-ball/main/screenshots/demo.gif)
+
+| | |
+| --- | --- |
+| Video | [要审批、要回答，都不用切回DeepSeek Harness主窗口——一颗超好用的悬浮球让对话浮在桌面](https://b23.tv/A22s9eY) |
+| Cover | `screenshots/cover.png` |
 
 ## Relationship to upstream (please read)
 
-This is a **fork of [han8421/dsh-desktop-ball](https://github.com/han8421/dsh-desktop-ball) 0.19.0**, with a reworked appearance and interaction layer. Upstream is MIT licensed; its full copyright notice is kept in `LICENSE`, and the modification is stated here as that licence requires.
+This is a **fork of [han8421/dsh-desktop-ball](https://github.com/han8421/dsh-desktop-ball) 0.19.0**, with appearance and interaction work on top. Upstream is MIT licensed; this project keeps the full upstream copyright notice (see `LICENSE`) and states the modification here.
 
 - Upstream author: **han8421**
-- Package name and plugin id are changed to `dsh-whale-ball` / `whale-ball`, so installing this does **not** overwrite the original.
+- The change list is in “What this fork changes” below
+- Package name, plugin id, route prefixes and data directory are all renamed to `dsh-whale-ball` / `whale-ball`, so it **does not overwrite upstream** (they can coexist, see “Known limitations”)
 
 ## Requirements
 
-- **Windows 10 1809+ / Windows 11** — the native half is WinForms + WebView2 + PowerShell; other platforms will only error out
-- **WebView2 Evergreen Runtime** (bundled with Windows 11)
-- **DSH 0.2.1-rc.2 – 0.3.0** (`engines.dsh`, same range as upstream)
+- **Windows 10 1809+ / Windows 11** (the native half uses WinForms + WebView2 + PowerShell; on other platforms it will simply fail)
+- **WebView2 runtime** (bundled on Windows 11; on Windows 10 install the [Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) if missing)
+- **DSH 0.2.1-rc.2 to 0.3.0** (the `engines.dsh` range, same as upstream)
 
 ## Install
 
-The ball starts with DSH and remembers where you put it.
+Once installed the ball appears when DSH starts, and remembers where you put it.
 
-1. From the plugin market: search for `dsh-whale-ball`.
-2. Or `npm install dsh-whale-ball` inside your DSH profile directory, then add `dsh-whale-ball` to `dsh.profile.bundles` in that directory's `package.json` and restart DSH.
-3. Or clone this repository and link the directory into the profile.
+**Option 1: plugin marketplace** (once listed)
+In DSH open Plugins → Discover and search for “鲸尾悬浮球” or `dsh-whale-ball`.
+
+**Option 2: install the package**
+
+```powershell
+# inside your DSH profile directory (adjust the path to your setup)
+cd "$env:USERPROFILE\.dsh\profiles\desktop"
+npm install dsh-whale-ball
+```
+
+Then add `dsh-whale-ball` to the `dsh.profile.bundles` array in that directory’s `package.json` and restart DSH.
+
+**Option 3: from source**
+
+```powershell
+git clone https://github.com/JacobYixi/dsh-whale-ball.git
+cd dsh-whale-ball
+# link the local directory into the profile
+```
 
 ## What it feels like
 
-- **Click to open, click again to close** (upstream closes on double-click)
-- **Drag it to a screen edge and it hides half-way**, leaving half a ball visible; click to open
-- **Hover for the balance card**, placed at the cursor
-- **Right-click** the ball to change icon/background; **"⋯"** opens themes, colour mode, new chat, history and close
-- **History** switches sessions in place, with `‹` to go back one level
-- **Archived sessions (deleted in DSH) are not listed**
+- **One click opens, one click closes** (upstream needed a double click to hide)
+- **Drag it to a screen edge and half of it goes off-screen**; the ball stays tucked until you click it
+- **Hover for the balance card** next to the cursor, with a “focus remaining” line while a timer runs
+- **Right-click the ball** for a self-drawn menu: open/close panel, focus, screenshot translate, screenshot ask, quit
+- **The “⋯” menu** holds theme, colour mode, new conversation, history, about/changelog, check for updates, close window
+- **Appearance settings live in the panel**: skins, colour mode, ball icon and size, chat background, assistant name
+- **Focus**: a clock icon in the title bar opens the pomodoro — the same timer as the one in DSH; the ball shows a progress arc while it runs
+- **Approval bubble**: when DSH needs authorisation the ball offers “Reject / Approve once” right there
+- **Question bubble**: when the assistant asks via `ask_user_question`, the ball shows the questions, options and a multi-line box, answerable in place
+- **Screenshot translate / ask**: right-click, drag a region, and the image lands as an attachment above the composer — you decide whether to send it
+- **Main window ↔ ball**: “minimise to ball” in the main window and “expand to main window” in the panel keep the session in sync
+- In history, clicking a conversation switches to it; `‹` goes back one level
+- **Archived (deleted in DSH) sessions are hidden**
+
+- **Workspace picker**: choose which workspace a new chat belongs to; an existing conversation never gets moved
+
+## Shortcuts and gestures
+
+On the ball (Windows desktop):
+
+| Action | Effect |
+| --- | --- |
+| Left click | Open / close the panel |
+| Hold left button and drag | Move the ball; dragging to a screen edge hides half of it |
+| Hover | Show the balance card (including focus remaining) |
+| Right click | Self-drawn menu: open/close panel, focus, screenshot translate, screenshot ask, quit |
+
+In the panel:
+
+| Action | Effect |
+| --- | --- |
+| Enter | Send the message |
+| Shift + Enter | New line |
+| Esc | Close one layer at a time: sub-page → dropdown → panel |
+| ✎ in the title bar | Start a new conversation |
+| Clock icon in the title bar | Focus (pomodoro) |
+| ⋯ in the title bar | Theme, colour mode, new conversation, history, about, check for updates, close window |
+| ‹ at the top-left of history | Back one level |
+| ✕ on a question card | Skip that question (a real skip, not just hiding the card) |
+
+Bubbles on the ball (approval / question):
+
+| Action | Effect |
+| --- | --- |
+| Click an option | With a single question and single choice, clicking submits immediately |
+| “Submit” | Submit the selected options and typed answer |
+| “Answer in main window” / Esc | Skip and hand the question back to the DSH main window |
+| Drag the card | Move the bubble |
+
+The ball has no scroll-wheel or middle-click gestures and registers no global hotkeys — it does not steal system keys.
 
 ## Themes
 
-Eight skins, each with a light and a dark palette that follow the system theme, plus a three-way colour mode lock.
+Eight skins, each with a light and a dark palette; they follow the system light/dark setting, or you can pin one.
 
 | | | | |
 | --- | --- | --- | --- |
 | Glass | Sand | Grit | Haze |
 | Mint | Linen | Sakura | Midnight |
 
-![all skins](https://raw.githubusercontent.com/JacobYixi/dsh-whale-ball/main/screenshots/skins.png)
+![Theme overview](https://raw.githubusercontent.com/JacobYixi/dsh-whale-ball/main/screenshots/skins.png)
 
-- **The weave is real weave**: CSS-drawn warp and weft, not a bitmap, so it stays crisp at any DPI. Grit/Sand/Linen read as fabric; Glass/Mint/Sakura/Midnight stay clean.
-- **Grain**: per-skin noise strength; dark mode drops the weave and keeps the grain.
-- **Custom**: pick your own base and accent colour, grain low/medium/high (one knob drives grain and weave together).
-- **Colour mode**: follow system / light / dark. A dark skin (Midnight) stays dark in every mode.
+- **The weave is real weave**: CSS-drawn warp and weft, not a bitmap, so it stays sharp at any DPI; Grit/Linen/Sand show obvious fabric, Glass/Mint/Sakura/Midnight stay clean
+- **Grain**: each skin has its own noise strength; dark mode drops the weave and keeps only grain
+- **Custom**: pick “+” to set your own background and accent colour, with three grain levels (grain and weave are one knob)
+- **Colour mode**: follow system / light / dark; the Midnight skin stays dark in every mode
 
-![dark](https://raw.githubusercontent.com/JacobYixi/dsh-whale-ball/main/screenshots/panel-dark.png)
+Panel and menu in a dark theme:
+
+![Dark](https://raw.githubusercontent.com/JacobYixi/dsh-whale-ball/main/screenshots/panel-dark.png)
 
 ## What this fork changes
 
-Appearance and interaction only — nothing inside DSH itself is patched:
+Everything below is appearance and interaction work on top of upstream 0.19.0; **DSH itself is untouched**:
 
-- **Ball**: whale-tail vector icon that follows the system theme; 48 DIP default (44–84 selectable); click toggles open/close; drag to an edge to hide half; position stored as a fraction of the monitor's work area so it survives monitor changes.
-- **Appearance layer** (new): eight skins with real weave and grain, custom colours, three-way colour mode, 412×608 DIP panel, balance card at the cursor.
-- **Sessions**: history reads DSH's own session list (not just sessions this panel has seen), hides archived ones, drops rows whose session no longer exists, and removes the misleading "clear chat history" button.
-- **Permissions**: adds an "auto review" entry wired to `@deepseek-ai/dsh-experimental-auto-review`, and fixes the permission pill showing the wrong label.
-- **Details**: window is not always-on-top by default; frosted panel; dark palette lifted to the layer so popovers cannot keep black text; bilingual strings for everything new.
+**Ball**
+- Whale-tail icon (vector, light and dark variants, follows the system theme)
+- 48 DIP (upstream 60), selectable 44–84
+- One click opens/closes; dragging to an edge hides half
+- Position remembered as “ratio of the screen + monitor id”, so it survives monitor changes
+- A watchdog brings it back if Win+D or another window hides it
 
-## Known limitations
+**Appearance** (not in upstream)
+- Eight skins plus custom colours, with real weave and grain
+- Follow system / light / dark colour modes
+- The whole appearance settings page moved into the ball panel (the old DSH settings tab is gone)
+- Panel is 432×628 DIP by default, freely resizable down to 340×420, close to the usual desktop-assistant proportions
+- The balance card pops up next to the cursor (upstream could be pushed off-screen at the edge) and shows focus remaining
 
-- **Windows only.**
-- **The panel is not truly transparent**: WinForms + WebView2 hosts an HWND, so the window cannot show the desktop through itself; the frost is simulated.
-- **Do not install alongside upstream** `dsh-desktop-ball`: both use `%LOCALAPPDATA%\dsh-quick-chat` and will overwrite each other's settings.
-- If you kill the ball process, only restarting DSH brings it back.
+**Focus / pomodoro**
+- A pomodoro view inside the ball, sharing one timer with the DSH-side plugin (`dsh-ladybug-yoyo-pomodoro` owns the clock)
+- A progress arc around the ball, with a flash when the timer ends
+- If the plugin is not installed, the entry point is not rendered and nothing breaks
+
+**Approval and questions** (not in upstream)
+- Approval: “Reject / Approve once” bubble next to the ball, for any session; unanswered requests fall back to the main window
+- Questions: questions, options (multi-select supported) and a multi-line box; once the main window answers or skips, the ball bubble closes itself
+
+**Screenshots**
+- Right-click → screenshot translate / ask → drag a region
+- The image becomes an attachment above the composer and is **never sent automatically**
+- Translation goes into a dedicated “screenshot translate” session; asking stays in the current one
+
+**Main window ↔ ball**
+- “Minimise to ball” in the main window: the panel opens and the main window minimises
+- “Expand to main window” in the panel: the panel closes, the main window returns with the session you left
+
+**Sessions**
+- History reads DSH’s own conversation list instead of only what this panel has seen
+- You can keep scrolling back: the top of the list hints that earlier messages exist, and reaching the top keeps loading them until the very first message
+- Archived sessions are hidden; clicking a deleted one warns and removes it from the list
+- The “clear chat history” button is gone — it only cleared a local array while looking like it deleted sessions
+
+**Permissions**
+- An “auto review” entry in the permission menu, for use with `@deepseek-ai/dsh-experimental-auto-review`
+- Fixed the pill showing “full access” while “auto review” was selected
+
+**Maintenance**
+- “Check for updates” inside the panel: manual, upgrades only, falls back to the GitHub API
+- Changelog is a full page; About keeps one line, version and credit
+
+**Details**
+- Window is not always-on-top by default
+- Frosted panel look; dark-mode variables lifted to the whole layer so popovers no longer render black text
+- Chinese and English strings kept in sync
+- Fixed a temp-file leak (a `.tmp` written every second plus leftover balance requests)
+
+## Upgrade
+
+- `⋯ → Check for updates` in the panel (GitHub Releases, never downgrades), or
+- `npm install dsh-whale-ball@latest` in the profile directory, then restart DSH
+
+## Uninstall
+
+```powershell
+cd "$env:USERPROFILE\.dsh\profiles\desktop"
+npm uninstall dsh-whale-ball
+```
+
+Remove `dsh-whale-ball` from `dsh.profile.bundles` and restart DSH. The data directory `%LOCALAPPDATA%\dsh-whale-ball` (position, theme, preferences) is left in place; delete it if you want a clean slate.
+
+## FAQ
+
+**No ball after installing?** Check `engines.dsh` (`0.2.1-rc.2 ~ 0.3.0`) and the tail of `%LOCALAPPDATA%\dsh-whale-ball\ball.log`; usually a missing WebView2 runtime.
+
+**Two balls?** You probably still have the upstream `dsh-desktop-ball` enabled. They can coexist, but one is enough.
+
+**Esc needs two presses?** Menus close layer by layer: subpage → dropdown → panel. By design.
+
+**No pomodoro entry?** It requires the separate `dsh-ladybug-yoyo-pomodoro` plugin; without it the entry is hidden.
+
+
+
+- **Windows only**; other platforms will fail
+- **The panel is not true frosted glass**: WinForms + WebView2 is an HWND-hosted surface, so it cannot blur what is behind it; the frost effect is simulated
+- **It can coexist with upstream `dsh-desktop-ball`** (package name, plugin id, routes, data directory, mutex and global keys are all isolated), but enabling both at once is not recommended: you get two balls, and `Esc` is handled by both panels
+- The ball process is started by DSH; if you kill it, only a DSH restart brings it back
+- **The pomodoro is fixed at 25 minutes** (the clock lives in the pomodoro plugin; this project does not add 45/60-minute or long-break modes)
+- A question batch with **more than 4 questions** does not pop a ball bubble; it shows only in the panel
+- Session hand-off is one-shot: switching to another conversation inside the ball does not switch the main window
 
 ## Development
 
-There is no build step: `index.js` is the host half, `client.js` the UI half, and `native\ball.ps1` is launched by PowerShell at runtime.
+No build step: `index.js` is the host half, `client.js` is the UI half, and the native part is started at runtime by `native\ball.ps1` through PowerShell.
 
 ```powershell
 node --check index.js
@@ -88,6 +236,6 @@ node --check client.js
 
 ## Licence
 
-MIT. Upstream copyright belongs to [han8421](https://github.com/han8421) and dsh-desktop-ball contributors; see `LICENSE` for the full notice and this project's modification statement.
+MIT. Upstream copyright belongs to [han8421](https://github.com/han8421) and the dsh-desktop-ball contributors; this project modifies it, see `LICENSE`.
 
-The whale-tail icon is an original vector drawn for this project. The official DSH whale logo is not part of this project.
+The whale-tail icon is an original vector drawn for this project; the official DSH whale logo is not part of it.

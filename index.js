@@ -1,5 +1,5 @@
 /**
- * Host half of dsh-quick-chat.
+ * Host half of dsh-whale-ball.
  *
  * The quick chat itself is browser-side: it opens a normal DSH Session through
  * the public client Session Controller. This half owns one small desktop
@@ -8,14 +8,14 @@
  *
  * The ball is a local Windows helper (PowerShell + WPF). Clicking it opens an
  * embedded WebView2 window (WinForms + WebView2, no browser chrome) on the
- * regular Web GUI with `#dsh-quick-chat=<nonce>`; if WebView2 is unavailable it
+ * regular Web GUI with `#dsh-whale-ball=<nonce>`; if WebView2 is unavailable it
  * falls back to an Edge/Chrome app window. The client half recognizes that
  * fragment and renders only the quick-chat panel. The token exchange happens on
  * the normal Host origin, so no route or Electron main-process change is needed.
  */
 
 import { spawn, spawnSync } from 'node:child_process'
-import { appendFileSync, createReadStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, extname, join, resolve, sep } from 'node:path'
 import { randomBytes } from 'node:crypto'
@@ -55,7 +55,7 @@ function isDesktopHost(ctx) {
 
 function localRoot() {
   const base = process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local')
-  return join(base, 'dsh-quick-chat')
+  return join(base, 'dsh-whale-ball')
 }
 
 /** Leave a small, token-free trail for the common "the ball did not appear" diagnosis. */
@@ -77,9 +77,9 @@ function writeState(root, value) {
 }
 
 /** Appearance file shared by the WPF ball (writer/reader) and the web client (read-only). */
-const APPEARANCE_ROUTE = '/dsh-quick-chat-appearance'
-const BALANCE_ROUTE = '/dsh-quick-chat-balance'
-const CLIENT_VERSION = '0.19.0'
+const APPEARANCE_ROUTE = '/dsh-whale-ball-appearance'
+const BALANCE_ROUTE = '/dsh-whale-ball-balance'
+const CLIENT_VERSION = '0.19.0-ball2'
 
 function appearanceFilePath(root) {
   return join(root, 'appearance.json')
@@ -364,13 +364,486 @@ function readArchivedSessionIds() {
   }
 }
 
+/**
+ * Update check. Advisory only: the ball never installs anything by itself.
+ * The panel asks, we answer "newer / same / older / unknown", and the user
+ * copies a prompt for their agent if there is something to install.
+ */
+const UPDATE_OWNER = 'JacobYixi'
+const UPDATE_REPO = 'dsh-whale-ball'
+const UPDATE_PAGE = `https://github.com/${UPDATE_OWNER}/${UPDATE_REPO}/releases`
+const UPDATE_CACHE_MS = 6 * 60 * 60 * 1000
+const updateState = { at: 0, payload: null }
+
+function parseVersionParts(value) {
+  const match = /^v?(\d+)\.(\d+)\.(\d+)/.exec(String(value ?? '').trim())
+  if (!match) return null
+  return [Number(match[1]), Number(match[2]), Number(match[3])]
+}
+
+function compareVersionParts(left, right) {
+  for (let index = 0; index < 3; index += 1) {
+    if (left[index] !== right[index]) return left[index] < right[index] ? -1 : 1
+  }
+  return 0
+}
+
+async function fetchLatestRelease() {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 5000)
+  try {
+    const response = await fetch(
+      `https://api.github.com/repos/${UPDATE_OWNER}/${UPDATE_REPO}/releases/latest`,
+      {
+        headers: {
+          accept: 'application/vnd.github+json',
+          'user-agent': 'dsh-whale-ball-update-check',
+        },
+        signal: controller.signal,
+      },
+    )
+    if (!response.ok) return { ok: false, reason: `http-${response.status}` }
+    const data = await response.json()
+    const assets = Array.isArray(data.assets) ? data.assets : []
+    const tgz = assets.find((asset) => typeof asset?.name === 'string' && asset.name.endsWith('.tgz'))
+    return {
+      ok: true,
+      tag: typeof data.tag_name === 'string' ? data.tag_name : '',
+      prerelease: data.prerelease === true,
+      publishedAt: typeof data.published_at === 'string' ? data.published_at : '',
+      assetUrl: tgz && typeof tgz.browser_download_url === 'string' ? tgz.browser_download_url : '',
+      pageUrl: typeof data.html_url === 'string' ? data.html_url : UPDATE_PAGE,
+    }
+  } catch (error) {
+    return { ok: false, reason: error && error.name === 'AbortError' ? 'timeout' : 'network' }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
+ * The yoyo pomodoro widget lives in its own plugin. We only read its bundle and
+ * hand it to the ball page, so the panel can host the same widget the DSH page
+ * hosts — no copy, no build step, and no dependency on that plugin's bundling.
+ */
+function findYoyoWidgetFile() {
+  const home = process.env.DSH_HOME || join(homedir(), '.dsh')
+  const profiles = join(home, 'profiles')
+  const relative = join('node_modules', 'dsh-ladybug-yoyo-pomodoro', 'widget', 'yoyo-widget.js')
+  try {
+    for (const entry of readdirSync(profiles, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue
+      const candidate = join(profiles, entry.name, relative)
+      if (existsSync(candidate)) return candidate
+    }
+  } catch {
+    // fall through: treated as "widget not installed"
+  }
+  return ''
+}
+
 function createAppearanceHandler(root, ctx) {
   return async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost')
     const rest = url.pathname.slice(APPEARANCE_ROUTE.length)
+    if (req.method === 'GET' && rest === '/yoyo-widget.js') {
+      const file = findYoyoWidgetFile()
+      if (!file) {
+        res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
+        res.end('yoyo widget not installed')
+        return
+      }
+      try {
+        const source = readFileSync(file)
+        res.writeHead(200, {
+          'content-type': 'text/javascript; charset=utf-8',
+          'content-length': String(source.length),
+          'cache-control': 'no-store',
+        })
+        res.end(source)
+      } catch (error) {
+        res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' })
+        res.end(error instanceof Error ? error.message : String(error))
+      }
+      return
+    }
+    if (req.method === 'GET' && rest === '/shot-pending') {
+      try {
+        const file = join(root, 'shot-pending.json')
+        const pending = existsSync(file)
+          ? JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''))
+          : null
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+        res.end(JSON.stringify({ ok: true, pending }))
+      } catch (error) {
+        res.writeHead(500, { 'content-type': 'application/json; charset=utf-8' })
+        res.end(JSON.stringify({ ok: false, reason: error instanceof Error ? error.message : String(error) }))
+      }
+      return
+    }
+    if (req.method === 'GET' && rest === '/shot-image') {
+      const name = url.searchParams.get('file') || ''
+      if (!/^[A-Za-z0-9._-]+[.]png$/.test(name)) {
+        res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' })
+        res.end('bad name')
+        return
+      }
+      const file = join(root, 'shots', name)
+      if (!existsSync(file)) {
+        res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
+        res.end('not found')
+        return
+      }
+      try {
+        const data = readFileSync(file)
+        res.writeHead(200, { 'content-type': 'image/png', 'content-length': String(data.length), 'cache-control': 'no-store' })
+        res.end(data)
+      } catch (error) {
+        res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' })
+        res.end(error instanceof Error ? error.message : String(error))
+      }
+      return
+    }
+    if (req.method === 'POST' && rest === '/shot-done') {
+      try {
+        const file = join(root, 'shot-pending.json')
+        const keepFile = url.searchParams.get('keep') === '1'
+        let pending = null
+        try {
+          pending = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''))
+        } catch {
+          pending = null
+        }
+        const explicit = url.searchParams.get('file') || ''
+        const shotName = /^shot-[A-Za-z0-9-]+[.]png$/
+        const target = shotName.test(explicit)
+          ? explicit
+          : pending && typeof pending.file === 'string' && shotName.test(pending.file)
+            ? pending.file
+            : ''
+        if (target && !keepFile) {
+          rmSync(join(root, 'shots', target), { force: true })
+        }
+        rmSync(file, { force: true })
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+        res.end(JSON.stringify({ ok: true }))
+      } catch (error) {
+        res.writeHead(500, { 'content-type': 'application/json; charset=utf-8' })
+        res.end(JSON.stringify({ ok: false, reason: error instanceof Error ? error.message : String(error) }))
+      }
+      return
+    }
+    if (req.method === 'GET' && rest === '/update-check') {
+      const current = url.searchParams.get('current') || ''
+      const now = Date.now()
+      if (!updateState.payload || now - updateState.at > UPDATE_CACHE_MS) {
+        updateState.payload = await fetchLatestRelease()
+        updateState.at = now
+      }
+      const remote = updateState.payload
+      const headers = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }
+      if (!remote.ok) {
+        res.writeHead(200, headers)
+        res.end(JSON.stringify({ ok: false, reason: remote.reason, current, pageUrl: UPDATE_PAGE }))
+        return
+      }
+      const localParts = parseVersionParts(current)
+      const remoteParts = parseVersionParts(remote.tag)
+      let relation = 'unknown'
+      if (remote.prerelease !== true && localParts && remoteParts) {
+        const diff = compareVersionParts(remoteParts, localParts)
+        relation = diff > 0 ? 'newer' : diff === 0 ? 'same' : 'older'
+      }
+      res.writeHead(200, headers)
+      res.end(JSON.stringify({
+        ok: true,
+        current,
+        latest: remote.tag,
+        relation,
+        prerelease: remote.prerelease === true,
+        assetUrl: remote.assetUrl,
+        pageUrl: remote.pageUrl,
+        listUrl: UPDATE_PAGE,
+        publishedAt: remote.publishedAt,
+        checkedAt: updateState.at,
+      }))
+      return
+    }
+    if (req.method === 'POST' && rest === '/update-open') {
+      const headers = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }
+      try {
+        const data = await readRequestBody(req, 8 * 1024)
+        const body = JSON.parse(data.toString('utf8') || '{}')
+        const target = typeof body?.url === 'string' ? body.url.trim() : ''
+        let parsed = null
+        try {
+          parsed = new URL(target)
+        } catch {
+          parsed = null
+        }
+        const allowed =
+          parsed &&
+          parsed.protocol === 'https:' &&
+          (parsed.hostname === 'github.com' || parsed.hostname === 'objects.githubusercontent.com')
+        if (!allowed) {
+          res.writeHead(400, headers)
+          res.end(JSON.stringify({ ok: false, reason: 'bad-url' }))
+          return
+        }
+        spawn('cmd', ['/c', 'start', '', target], { detached: true, stdio: 'ignore', windowsHide: true }).unref()
+        res.writeHead(200, headers)
+        res.end(JSON.stringify({ ok: true }))
+      } catch (error) {
+        res.writeHead(400, headers)
+        res.end(JSON.stringify({ ok: false, reason: error instanceof Error ? error.message : String(error) }))
+      }
+      return
+    }
     if (req.method === 'GET' && rest === '/archived-sessions') {
       res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
       res.end(JSON.stringify({ ok: true, ids: readArchivedSessionIds() }))
+      return
+    }
+    if (req.method === 'POST' && rest === '/session-probe') {
+      try {
+        const raw = await readRequestBody(req, 64 * 1024)
+        const payload = JSON.parse(String(raw).replace(/^\uFEFF/, ''))
+        const role = typeof payload.role === 'string' && /^[a-z-]{1,24}$/.test(payload.role) ? payload.role : ''
+        const probeFile = role ? `session-probe-${role}.json` : 'session-probe.json'
+        writeFileSync(join(root, probeFile), JSON.stringify(payload), 'utf8')
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })
+        res.end(JSON.stringify({ ok: true }))
+      } catch (error) {
+        res.writeHead(400, { 'content-type': 'application/json; charset=utf-8' })
+        res.end(JSON.stringify({ ok: false, reason: error instanceof Error ? error.message : String(error) }))
+      }
+      return
+    }
+    if (req.method === 'GET' && rest === '/window-pending') {
+      let pending = ''
+      try {
+        const raw = readFileSync(join(root, 'main-session.json'), 'utf8').replace(/^\uFEFF/, '')
+        const parsed = JSON.parse(raw)
+        if (parsed && typeof parsed.session === 'string') pending = parsed.session
+      } catch {
+        /* no pending hand-off */
+      }
+      if (pending) {
+        try {
+          writeFileSync(join(root, 'main-session.json'), '{}', 'utf8')
+        } catch {
+          /* ignore */
+        }
+      }
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+      res.end(JSON.stringify({ ok: true, session: pending }))
+      return
+    }
+    if (req.method === 'POST' && rest === '/window') {
+      const action = url.searchParams.get('action') || ''
+      const rawSession = url.searchParams.get('session') || ''
+      const session = /^[A-Za-z0-9_-]{5,80}$/.test(rawSession) ? rawSession : ''
+      if (action !== 'to-ball' && action !== 'to-main' && action !== 'open' && action !== 'close') {
+        res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' })
+        res.end('bad action')
+        return
+      }
+      if (!isHelperAlive(root)) {
+        res.writeHead(503, { 'content-type': 'application/json; charset=utf-8' })
+        res.end(JSON.stringify({ ok: false, reason: 'floating helper is not running' }))
+        return
+      }
+      try {
+        if (action === 'to-main' && session) {
+          writeFileSync(join(root, 'main-session.json'), JSON.stringify({ session, at: Date.now() }), 'utf8')
+        }
+        writeFileSync(join(root, 'ctl.request'), JSON.stringify({ action, session, at: Date.now() }), 'utf8')
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+        res.end(JSON.stringify({ ok: true, action }))
+      } catch (error) {
+        res.writeHead(500, { 'content-type': 'application/json; charset=utf-8' })
+        res.end(JSON.stringify({ ok: false, reason: error instanceof Error ? error.message : String(error) }))
+      }
+      return
+    }
+    if (req.method === 'POST' && rest === '/approval-notify') {
+      let payload = null
+      try {
+        const raw = await readRequestBody(req, 64 * 1024)
+        payload = JSON.parse(String(raw).replace(/^\uFEFF/, ''))
+      } catch {
+        res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' })
+        res.end('bad json')
+        return
+      }
+      const id = payload && typeof payload.id === 'string' ? payload.id : ''
+      if (!/^[A-Za-z0-9_-]{3,80}$/.test(id)) {
+        res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' })
+        res.end('bad id')
+        return
+      }
+      const title = typeof payload.title === 'string' ? payload.title.slice(0, 120) : ''
+      const detail = typeof payload.detail === 'string' ? payload.detail.slice(0, 600) : ''
+      try {
+        writeFileSync(join(root, 'approval.json'), JSON.stringify({ id, title, detail, at: Date.now() }), 'utf8')
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+        res.end(JSON.stringify({ ok: true }))
+      } catch (error) {
+        res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' })
+        res.end(String(error && error.message ? error.message : error))
+      }
+      return
+    }
+    if (req.method === 'GET' && rest === '/approval-answer') {
+      const wanted = url.searchParams.get('id') || ''
+      let decision = ''
+      try {
+        const answerRaw = readFileSync(join(root, 'approval-answer.json'), 'utf8').replace(/^\uFEFF/, '')
+        const answer = JSON.parse(answerRaw)
+        if (answer && typeof answer.id === 'string' && answer.id === wanted && typeof answer.decision === 'string') {
+          decision = answer.decision
+          rmSync(join(root, 'approval-answer.json'), { force: true })
+          rmSync(join(root, 'approval.json'), { force: true })
+        }
+      } catch {
+        /* nothing pending */
+      }
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+      res.end(JSON.stringify({ ok: true, decision }))
+      return
+    }
+
+    if (req.method === 'POST' && rest === '/question-notify') {
+      let payload = null
+      try {
+        const raw = await readRequestBody(req, 64 * 1024)
+        payload = JSON.parse(String(raw).replace(/^\uFEFF/, ''))
+      } catch {
+        res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' })
+        res.end('bad json')
+        return
+      }
+      const id = payload && typeof payload.id === 'string' ? payload.id : ''
+      if (!/^[A-Za-z0-9_-]{3,120}$/.test(id)) {
+        res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' })
+        res.end('bad id')
+        return
+      }
+      const questions = Array.isArray(payload.questions)
+        ? payload.questions
+            .filter((item) => item && typeof item.id === 'string' && typeof item.question === 'string')
+            .slice(0, 4)
+            .map((item) => ({
+              id: item.id.slice(0, 80),
+              header: typeof item.header === 'string' ? item.header.slice(0, 80) : '',
+              question: item.question.slice(0, 600),
+              multi: item.multi === true,
+              options: Array.isArray(item.options)
+                ? item.options
+                    .filter((option) => option && typeof option.label === 'string')
+                    .slice(0, 6)
+                    .map((option) => ({ label: option.label.slice(0, 120), description: typeof option.description === 'string' ? option.description.slice(0, 160) : '' }))
+                : [],
+            }))
+        : []
+      if (questions.length === 0) {
+        res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' })
+        res.end('bad questions')
+        return
+      }
+      try {
+        rmSync(join(root, 'question-answer.json'), { force: true })
+        writeFileSync(join(root, 'question.json'), JSON.stringify({ id, questions, at: Date.now() }), 'utf8')
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+        res.end(JSON.stringify({ ok: true }))
+      } catch (error) {
+        res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' })
+        res.end(String(error && error.message ? error.message : error))
+      }
+      return
+    }
+    if (req.method === 'GET' && rest === '/question-answer') {
+      const wanted = url.searchParams.get('id') || ''
+      let answer = null
+      try {
+        const answerRaw = readFileSync(join(root, 'question-answer.json'), 'utf8').replace(/^\uFEFF/, '')
+        const parsed = JSON.parse(answerRaw)
+        if (parsed && typeof parsed.id === 'string' && parsed.id === wanted) {
+          const answers = {}
+          if (parsed.answers && typeof parsed.answers === 'object') {
+            for (const [key, value] of Object.entries(parsed.answers)) {
+              if (!value || typeof value !== 'object') continue
+              answers[String(key)] = {
+                selected: Array.isArray(value.selected) ? value.selected.filter((item) => typeof item === 'string') : [],
+                custom: typeof value.custom === 'string' ? value.custom : '',
+              }
+            }
+          }
+          answer = {
+            answers,
+            defer: parsed.defer === true,
+            dismiss: parsed.dismiss === true,
+          }
+          rmSync(join(root, 'question-answer.json'), { force: true })
+          rmSync(join(root, 'question.json'), { force: true })
+        }
+      } catch {
+        /* nothing pending */
+      }
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+      res.end(JSON.stringify({ ok: true, answer }))
+      return
+    }
+    if (req.method === 'GET' && rest === '/question-inbox') {
+      let pending = null
+      try {
+        const raw = readFileSync(join(root, 'question-answer.json'), 'utf8').replace(/^\uFEFF/, '')
+        const parsed = JSON.parse(raw)
+        if (parsed && typeof parsed.id === 'string') {
+          const answers = {}
+          if (parsed.answers && typeof parsed.answers === 'object') {
+            for (const [key, value] of Object.entries(parsed.answers)) {
+              if (!value || typeof value !== 'object') continue
+              answers[String(key)] = {
+                selected: Array.isArray(value.selected) ? value.selected.filter((item) => typeof item === 'string') : [],
+                custom: typeof value.custom === 'string' ? value.custom : '',
+              }
+            }
+          }
+          pending = { id: parsed.id, answers, defer: parsed.defer === true, dismiss: parsed.dismiss === true }
+        }
+      } catch {
+        /* nothing pending */
+      }
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+      res.end(JSON.stringify({ ok: true, pending }))
+      return
+    }
+    if (req.method === 'POST' && rest === '/question-consume') {
+      try { rmSync(join(root, 'question-answer.json'), { force: true }) } catch { }
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })
+      res.end(JSON.stringify({ ok: true }))
+      return
+    }
+    if (req.method === 'POST' && rest === '/question-dismiss') {
+      try {
+        rmSync(join(root, 'question.json'), { force: true })
+      } catch {
+        /* already gone */
+      }
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+      res.end(JSON.stringify({ ok: true }))
+      return
+    }
+    if (req.method === 'POST' && rest === '/approval-dismiss') {
+      try {
+        const pending = JSON.parse(readFileSync(join(root, 'approval.json'), 'utf8').replace(/^\uFEFF/, ''))
+        if (pending) rmSync(join(root, 'approval.json'), { force: true })
+      } catch {
+        /* already gone */
+      }
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+      res.end(JSON.stringify({ ok: true }))
       return
     }
     if (req.method === 'GET' && rest === '/models') {
@@ -857,7 +1330,7 @@ function startDesktopBall(ctx, balanceToken) {
   const url = new URL(ctx.connection.authenticatedUrl(base))
   url.searchParams.set('dsh-ball-v', CLIENT_VERSION)
   const nonce = randomBytes(4).toString('hex')
-  url.hash = `dsh-quick-chat=${nonce}`
+  url.hash = `dsh-whale-ball=${nonce}`
 
   const state = {
     version: 1,
@@ -943,7 +1416,7 @@ export function apply(ctx) {
           path: APPEARANCE_ROUTE,
           handler: createAppearanceHandler(root, ctx),
         }),
-      'whale-ball: appearance route',
+      'quick-chat: appearance route',
     )
   } catch (error) {
     logHost(`appearance route unavailable: ${error instanceof Error ? error.stack || error.message : String(error)}`)
@@ -966,14 +1439,14 @@ export function apply(ctx) {
           path: BALANCE_ROUTE,
           handler: createBalanceHandler(ctx, balanceToken, root),
         }),
-      'whale-ball: balance route',
+      'quick-chat: balance route',
     )
   } catch (error) {
     logHost(`balance route unavailable: ${error instanceof Error ? error.stack || error.message : String(error)}`)
   }
 
   try {
-    ctx.effect(() => startDesktopBall(ctx, balanceToken), 'whale-ball: desktop ball')
+    ctx.effect(() => startDesktopBall(ctx, balanceToken), 'quick-chat: desktop ball')
     logHost('desktop ball requested')
     console.info('[quick-chat] desktop ball requested')
   } catch (error) {

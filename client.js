@@ -1,5 +1,5 @@
 window.__ModuleLoader__.load({
-  id: 'dsh-whale-ball',
+  id: 'dsh-desktop-ball',
   factory: (require) => {
     const module = { exports: {} }
     const exports = module.exports
@@ -8,10 +8,10 @@ window.__ModuleLoader__.load({
     const h = React.createElement
     const { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } = React
 
-    const PLUGIN_ID = 'dsh-whale-ball'
-    const VERSION = '1.0.0-float'
+    const PLUGIN_ID = 'dsh-desktop-ball'
+    const VERSION = '1.1.0-float'
     // Keep the original storage key so upgrading users retain history and preferences.
-    const STORAGE_KEY = 'dsh-quick-chat.prefs.v1'
+    const STORAGE_KEY = 'dsh-whale-ball.prefs.v1'
     const PANEL_MIN_WIDTH = 340
     const PANEL_MIN_HEIGHT = 420
     const PANEL_DEFAULT_WIDTH = 432
@@ -105,7 +105,31 @@ window.__ModuleLoader__.load({
       newChatMenu: '开始一段新的对话',
       closeMenu: '关闭面板',
       about: '关于鲸尾悬浮球',
-      aboutBody: '相对原版 0.19.0 的改动：\n· 球体：鲸尾图标跟随系统深浅色、点一下展开再点一下收起、贴边半隐到屏幕外、窗口默认不置顶\n· 会话：下拉可切换全部会话，已归档的会话自动隐藏\n· 权限：装了自动审查插件就默认「自动审查」，否则「工作区内修改」，菜单补上这一项\n· 外观：8 套皮肤 + 自定义底色/强调色/磨砂（布纹随之联动），深色模式自动反色\n· 细节：余额卡片、面板 412×608、贴边位置按屏幕比例记忆，换显示器不跑丢',
+      aboutBody: '一个常驻桌面的小球，点开就是当前这一场 DSH 对话。',
+      changelog: '更新日志',
+      updateCheck: '检查更新',
+      updateChecking: '正在检查…',
+      updateAvailable: '有新版 {version}',
+      updateSame: '{version} 已是最新',
+      updateOlder: '本地 {local} 比线上 {remote} 新',
+      updateUnknown: '本地 {local} · 线上 {remote}',
+      updateFailed: '检查失败，稍后再试',
+      updateOpen: '打开下载页',
+      updateCopy: '复制升级指令',
+      updateCopied: '已复制',
+      updateHistory: '查看历史版本',
+      updateLinkCopied: '已复制链接，粘贴到浏览器打开',
+      expandToMain: '展开到主窗口',
+      shrinkToBall: '缩小到球',
+      focusTitle: '专注',
+      appearanceSettings: '外观与设置',
+    shotNotSent: '截图还没发送',
+      resetLook: '恢复全部默认',
+      focusBack: '返回对话',
+      focusMissing: '小组件没加载出来：可能没装 dsh-ladybug-yoyo-pomodoro，或者 DSH 还没重启',
+      focusUnavailable: '悠悠球宿主没响应，稍后再试',
+  focusCollapsed: '番茄钟已收起（计时还在跑）',
+  focusExpand: '展开番茄钟',
       aboutCredit: '基于 han8421 的 dsh-desktop-ball 0.19.0，在其基础上优化。',
       back: '返回',
       aboutExpand: '展开改动清单',
@@ -220,7 +244,31 @@ window.__ModuleLoader__.load({
       newChatMenu: 'Start a new conversation',
       closeMenu: 'Close panel',
       about: 'About the Whale-tail Ball',
-      aboutBody: 'Changes over the original 0.19.0:\n· Ball: theme-aware whale-tail icon, click to open / click again to close, edge peek, not always-on-top\n· Sessions: switch any session from the menu, archived ones hidden\n· Permissions: defaults to Auto review when that plugin is on, otherwise Workspace write\n· Looks: 8 skins + custom base / accent / grain (weave follows), auto inversion in dark mode\n· Details: balance card, 412x608 panel, edge position stored as a screen ratio',
+      aboutBody: 'A little ball that lives on your desktop — click it to talk in the DSH session you already have open.',
+      changelog: 'Changelog',
+      updateCheck: 'Check for updates',
+      updateChecking: 'Checking…',
+      updateAvailable: 'Version {version} is available',
+      updateSame: '{version} is up to date',
+      updateOlder: 'Local {local} is newer than {remote}',
+      updateUnknown: 'Local {local} · remote {remote}',
+      updateFailed: 'Check failed, try again later',
+      updateOpen: 'Open download page',
+      updateCopy: 'Copy upgrade prompt',
+      updateCopied: 'Copied',
+      updateHistory: 'All releases',
+      updateLinkCopied: 'Link copied — paste it in your browser',
+      expandToMain: 'Open in main window',
+      shrinkToBall: 'Shrink to ball',
+      focusTitle: 'Focus',
+      appearanceSettings: 'Appearance & settings',
+    shotNotSent: 'Not sent yet',
+      resetLook: 'Reset everything',
+      focusBack: 'Back to chat',
+      focusMissing: 'Widget did not load — is dsh-ladybug-yoyo-pomodoro installed, and has DSH been restarted?',
+      focusUnavailable: 'The yoyo host is not responding, try again later',
+  focusCollapsed: 'Focus widget is collapsed (the timer keeps running)',
+  focusExpand: 'Show widget',
       aboutCredit: "Based on han8421's dsh-desktop-ball 0.19.0, with improvements.",
       back: 'Back',
       aboutExpand: 'Show what changed',
@@ -632,6 +680,25 @@ window.__ModuleLoader__.load({
       return SKINS.find((skin) => skin.id === id) || SKINS[0]
     }
 
+    // Skin names are localised with the panel language; shared by the menu and the settings page.
+    function skinLabel(skin, lang) {
+      return (skin && skin.name && (skin.name[lang === 'en' ? 'en' : 'zh'])) || ''
+    }
+
+    // The whale tail doubles as the ball icon, so the settings preview and the swatch must match it.
+    function WhaleGlyph({ size = 22, color = '#fff' }) {
+      return h(
+        'svg',
+        { viewBox: '0 0 64 64', width: size, height: size, 'aria-hidden': 'true', focusable: 'false' },
+        h('path', {
+          d: 'M32,26.6 C27,25.4 21,23.6 16.4,20.8 C13,18.6 11.4,16.6 11.6,15 C16,14.2 22,15.4 27,17.8 C29.4,19 31.2,21 32.2,23.4 C33.2,21 35,19 37.4,17.8 C42.4,15.4 48.4,14.2 52.8,15 C53,16.6 51.4,18.6 48,20.8 C43.4,23.6 37,25.4 32,26.6 Z',
+          fill: color,
+        }),
+        h('path', { d: 'M30.6,24.6 C32.2,33 36.6,41.4 43.4,50 L49.4,45.6 C42,37 36,28.4 33.4,23 Z', fill: color }),
+        h('circle', { cx: 52, cy: 34.6, r: 2.1, fill: color, opacity: '0.9' }),
+      )
+    }
+
     // Custom skins are built from one base colour plus one accent, so the panel keeps
     // the same layered structure instead of turning into a flat block of colour.
     function customSkinVars(custom, dark) {
@@ -894,7 +961,7 @@ window.__ModuleLoader__.load({
      */
     function standaloneInfo() {
       try {
-        const match = /^#dsh-quick-chat(?:=([A-Za-z0-9_-]{1,64}))?$/.exec(location.hash || '')
+        const match = /^#dsh-whale-ball(?:=([A-Za-z0-9_-]{1,64}))?$/.exec(location.hash || '')
         return match ? { nonce: match[1] || '' } : null
       } catch {
         return null
@@ -950,6 +1017,10 @@ window.__ModuleLoader__.load({
 
     // Frosted glass chrome + the floating-ball mark used as the assistant avatar.
     const GLASS_CSS = `
+.dqc-skin-bg-row{margin-top:8px}
+.dqc-skin-bg-dot{width:22px;height:22px;border-radius:7px;box-shadow:inset 0 0 0 1px rgba(20,20,28,.10)}
+.dqc-skin-bg-dot[data-active='true']{box-shadow:inset 0 0 0 2px var(--dqc-accent,#4d6bfe),0 0 0 2px rgba(255,255,255,.9)}
+.dqc-set-reset{margin:10px 12px 20px;justify-content:flex-end}
 .dqc-layer{--dqc-fluke-disc:#fff;--dqc-fluke-ink:#15151b;--dqc-fluke-ring:#a9b4c6}
 .dqc-panel[data-chat-dark=true] .dqc-ai-avatar{background:#1d1d22!important;color:#fff!important;box-shadow:0 0 0 1px #6e6e82 inset!important}
 .dqc-fluke{display:block;flex:none}
@@ -976,8 +1047,8 @@ window.__ModuleLoader__.load({
 .dqc-skin-color{width:28px;height:20px;padding:0;border:1px solid rgba(20,24,35,.16);border-radius:5px;background:transparent;cursor:pointer}
 .dqc-compose-wrap{background:transparent!important}
 .dqc-composer{background:rgba(255,255,255,.66)!important;border-color:rgba(20,24,35,.09)!important;box-shadow:0 1px 2px rgba(20,35,80,.04),inset 0 1px 0 rgba(255,255,255,.9)!important}
-.dqc-ai-body{background:transparent!important;box-shadow:none!important;border-color:transparent!important;padding:0!important}
-.dqc-user-bubble{background:color-mix(in srgb,var(--dqc-accent) 16%,transparent)!important;border-color:color-mix(in srgb,var(--dqc-accent) 18%,transparent)!important}
+.dqc-ai-body{background:var(--dqc-ai-card,transparent)!important;box-shadow:none!important;border-color:transparent!important;padding:0!important}
+.dqc-user-bubble{background:var(--dqc-user)!important;border-color:color-mix(in srgb,var(--dqc-accent) 18%,transparent)!important}
 .dqc-msg-file{background:rgba(255,255,255,.72)!important}
 .dqc-chip{background:rgba(255,255,255,.72)!important}
 .dqc-panel[data-chat-dark=true]{-webkit-backdrop-filter:blur(26px) saturate(140%);backdrop-filter:blur(26px) saturate(140%)}
@@ -988,6 +1059,14 @@ window.__ModuleLoader__.load({
 .dqc-panel[data-chat-dark=true]::before{display:none!important}
 .dqc-panel[data-dqc-skin]:not([data-pip=true])::before{display:block!important}
 .dqc-panel[data-chat-dark=true][data-dqc-skin]::before{display:none!important}
+.dqc-settings .dqc-settings-scroll{position:absolute;inset:44px 0 0;overflow-y:auto;padding:2px 12px 18px;z-index:1}
+.dqc-settings .dqc-set{display:block;max-width:none;padding:0;margin:0}
+.dqc-settings .dqc-set-head{display:none}
+.dqc-settings .dqc-set-section{margin:0 0 10px;padding:10px 12px;border-radius:12px;background:rgba(255,255,255,.72);border:1px solid rgba(20,24,35,.08)}
+.dqc-settings .dqc-skin-box{padding:10px 12px;margin:0 0 10px;border-radius:12px;background:rgba(255,255,255,.72);border:1px solid rgba(20,24,35,.08)}
+.dqc-settings .dqc-set-inline,.dqc-settings .dqc-set-row{flex-wrap:wrap}
+.dqc-settings .dqc-set-swatches{gap:6px}
+.dqc-panel[data-chat-dark=true] .dqc-settings .dqc-set-section,.dqc-panel[data-chat-dark=true] .dqc-settings .dqc-skin-box{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.14)}
 `
     const CSS = `
 .dqc-layer{--dqc-accent:var(--dsw-alias-brand-primary,#4d6bfe);--dqc-accent-strong:var(--dsw-static-deepseek-600,#4868b2);--dqc-bg:var(--dsw-alias-bg-layer-1,#fff);--dqc-bg-base:var(--dsw-alias-bg-base,#f7f8fa);--dqc-input:var(--dsw-alias-bg-layer-2,#f2f4f7);--dqc-raised:var(--dsw-alias-bg-overlay,#fff);--dqc-fg:var(--dsw-alias-label-primary,#14161a);--dqc-muted:var(--dsw-alias-label-secondary,#69707d);--dqc-faint:var(--dsw-alias-label-tertiary,#9aa1ad);--dqc-border:var(--dsw-alias-border-l1,rgba(20,24,35,.09));--dqc-border-strong:var(--dsw-alias-border-l2,rgba(20,24,35,.14));--dqc-danger:var(--dsw-alias-state-error-primary,#d33b3b);--dqc-user:color-mix(in srgb,var(--dqc-accent) 9%,var(--dqc-bg));--dqc-shadow:0 26px 80px rgba(14,26,60,.22),0 6px 24px rgba(14,26,60,.10);--dqc-font:inherit;font-family:var(--dqc-font);color:var(--dqc-fg);pointer-events:none;position:fixed;inset:0;z-index:2147483000}
@@ -1163,6 +1242,7 @@ body[data-ds-dark-theme] .dqc-head,.dqc-pip-host[data-theme=dark] .dqc-head{back
 .dqc-question-input{width:100%;height:30px;padding:0 8px;border:1px solid var(--dqc-border);border-radius:7px;background:var(--dqc-bg);color:var(--dqc-fg);font-size:11px;outline:none}
 .dqc-question-input:focus{border-color:#4d6bfe}
 .dqc-question-error{flex:none;padding:6px 11px;color:var(--dqc-danger);font-size:10px;line-height:1.45;border-top:1px solid color-mix(in srgb,var(--dqc-danger) 18%,var(--dqc-border))}
+.dqc-question-hint{flex:1;align-self:center;font-size:11px;opacity:.6}
 .dqc-question-actions{flex:none;display:flex;justify-content:flex-end;align-items:center;gap:6px;padding:8px 11px;border-top:1px solid var(--dqc-border);background:color-mix(in srgb,var(--dqc-fg) 2%,var(--dqc-raised))}
 .dqc-question-skip,.dqc-question-submit{height:28px;min-width:64px;padding:0 12px;border-radius:7px;font-size:10.5px;white-space:nowrap;cursor:pointer}
 .dqc-question-skip{border:1px solid var(--dqc-border);background:transparent;color:var(--dqc-muted)}
@@ -1265,6 +1345,29 @@ body[data-ds-dark-theme] .dqc-head,.dqc-pip-host[data-theme=dark] .dqc-head{back
 .dqc-menu[data-dqc-dark=true]{--dqc-bg:#1b1d22;--dqc-bg-base:#111318;--dqc-input:rgba(255,255,255,.08);--dqc-raised:#24262c;--dqc-fg:#f1f3f8;--dqc-muted:#b6bcc7;--dqc-faint:#8b93a3;--dqc-border:rgba(255,255,255,.14);--dqc-border-strong:rgba(255,255,255,.2);--dqc-danger:#ff7676}
 .dqc-menu-back{appearance:none;border:0;background:transparent;padding:0 6px 0 0;margin:0;color:var(--dqc-muted);font-size:15px;line-height:1;cursor:pointer}
 .dqc-menu-back:hover{color:var(--dqc-fg)}
+.dqc-menu-title-back{color:var(--dqc-fg);font-size:11.5px;font-weight:600;letter-spacing:0;text-transform:none;gap:6px;padding:4px 8px 6px}
+.dqc-changelog{max-height:320px;overflow-y:auto;scrollbar-width:thin;display:flex;flex-direction:column;gap:9px;padding:2px 10px 10px}
+.dqc-changelog-version{font-size:11px;font-weight:600;color:var(--dqc-fg)}
+.dqc-changelog-items{display:flex;flex-direction:column;gap:2px;margin-top:3px}
+.dqc-changelog-item{font-size:10.5px;line-height:1.5;color:var(--dqc-muted)}
+.dqc-update{margin:4px 0 6px;padding:7px 9px;border-radius:10px;background:var(--dqc-input);color:var(--dqc-muted);font-size:10.5px;line-height:1.55;display:flex;flex-direction:column;gap:5px}
+.dqc-update-strong{color:var(--dqc-fg);font-size:11px;font-weight:600}
+.dqc-update-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:1px}
+.dqc-update-btn{appearance:none;border:1px solid var(--dqc-border);background:transparent;border-radius:7px;padding:3px 8px;color:var(--dqc-fg);font-size:10.5px;line-height:1.4;cursor:pointer}
+.dqc-update-btn:hover{background:var(--dqc-raised)}
+.dqc-update-btn[data-primary=true]{border-color:transparent;background:var(--dqc-accent);color:#fff}
+.dqc-update-btn[data-primary=true]:hover{filter:brightness(1.06)}
+.dqc-update-link{appearance:none;border:0;background:transparent;padding:0;color:var(--dqc-faint);font-size:10.5px;text-decoration:underline;cursor:pointer;align-self:flex-start}
+.dqc-focus{position:absolute;inset:44px 0 0;z-index:7;display:flex;flex-direction:column;padding:6px 8px 10px;background:var(--dqc-bg);border-radius:0 0 14px 14px}
+.dqc-focus-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 2px 6px;color:var(--dqc-faint);font-size:10.5px}
+.dqc-focus-title{font-weight:600;letter-spacing:.04em;text-transform:uppercase}
+.dqc-focus-back{appearance:none;border:1px solid var(--dqc-border);background:transparent;border-radius:7px;padding:2px 8px;color:var(--dqc-fg);font-size:10.5px;cursor:pointer}
+.dqc-focus-back:hover{background:var(--dqc-raised)}
+.dqc-focus-host{position:relative;flex:1;min-height:0;overflow:hidden;border-radius:12px}
+.dqc-focus-collapsed{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 14px 0;padding:10px 12px;border-radius:10px;background:var(--dqc-raised);border:1px solid var(--dqc-line);font-size:12px;color:var(--dqc-muted)}
+.dqc-focus-collapsed-text{flex:1 1 140px}
+.dqc-focus-expand{border:0;border-radius:8px;padding:5px 10px;font-size:12px;font-family:inherit;cursor:pointer;background:var(--dqc-accent);color:#fff}
+.dqc-focus-note{margin-top:6px;color:var(--dqc-muted);font-size:10.5px;line-height:1.5;text-align:center}
 .dqc-menu-title-text{flex:1}
 .dqc-menu-title{display:flex;align-items:center;justify-content:flex-start;gap:4px;padding:6px 8px 6px;color:var(--dqc-faint);font-size:9.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase}
 .dqc-menu-list{max-height:302px;overflow-y:auto;scrollbar-width:thin}
@@ -1275,6 +1378,7 @@ body[data-ds-dark-theme] .dqc-head,.dqc-pip-host[data-theme=dark] .dqc-head{back
 .dqc-menu-item[data-danger=true] .dqc-menu-icon{color:var(--dqc-danger)}
 .dqc-menu-icon{flex:none;width:15px;height:15px;display:inline-flex;align-items:center;justify-content:center;color:var(--dqc-muted)}
 .dqc-menu-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dqc-menu-trail{margin-left:auto;color:var(--dqc-faint);font-size:11px}
 .dqc-menu-sub{display:block;font-size:9.5px;color:var(--dqc-faint);margin-top:1px}
 .dqc-menu-sep{height:1px;margin:4px 6px;background:var(--dqc-border)}
 .dqc-history-item{appearance:none;border:0;background:transparent;width:100%;display:flex;align-items:flex-start;gap:9px;padding:8px;border-radius:8px;text-align:left;cursor:pointer}
@@ -1453,6 +1557,18 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
             h('path', { key: 'a', d: 'M3 12a9 9 0 1 0 3-6.7L3 8' }),
             h('path', { key: 'b', d: 'M3 3v5h5' }),
             h('path', { key: 'c', d: 'M12 7v5l3 2' }),
+          ])
+        case 'clock':
+          return h('svg', common, [
+            h('circle', { key: 'a', cx: 12, cy: 12, r: 8.5 }),
+            h('path', { key: 'b', d: 'M12 7.5V12l3.2 1.9' }),
+          ])
+        case 'sliders':
+          return h('svg', common, [
+            h('path', { key: 'a', d: 'M3 8.5h18' }),
+            h('path', { key: 'b', d: 'M3 15.5h18' }),
+            h('circle', { key: 'c', cx: 9, cy: 8.5, r: 2.6, fill: 'var(--dqc-raised, #fff)' }),
+            h('circle', { key: 'd', cx: 16, cy: 15.5, r: 2.6, fill: 'var(--dqc-raised, #fff)' }),
           ])
         case 'pin':
           return h('svg', common, [
@@ -1866,6 +1982,11 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
           errorKind: '',
           draft: '',
           unread: false,
+          focusOpen: false,
+          settingsOpen: false,
+          shotPending: null,
+          shotSessionId: typeof this.prefs.shotSessionId === 'string' ? this.prefs.shotSessionId : '',
+          shotBusy: false,
           historyOpen: false,
           menuOpen: false,
           notice: null,
@@ -1924,6 +2045,8 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
         this.disposers.push(() => window.removeEventListener('keydown', onKeyDown, true))
         this.disposers.push(() => window.removeEventListener('resize', onResize))
         this.disposers.push(() => window.removeEventListener('dqc-language', onLanguage))
+        const inboxPoll = setInterval(() => { void this.drainQuestionInbox() }, 2000)
+        this.disposers.push(() => clearInterval(inboxPoll))
         const questionPoll = setInterval(() => {
           try {
             const state = this.store.get()
@@ -1988,7 +2111,7 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
 
       async syncLanguageFromHost() {
         try {
-          const response = await fetch('/dsh-quick-chat-appearance', { cache: 'no-store' })
+          const response = await fetch('/dsh-whale-ball-appearance', { cache: 'no-store' })
           if (!response.ok) return
           const body = await response.json().catch(() => null)
           if (body && (body.language === 'auto' || body.language === 'zh' || body.language === 'en')) {
@@ -2028,7 +2151,7 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
         try {
           let catalog = null
           try {
-            const response = await fetch('/dsh-quick-chat-appearance/models', { cache: 'no-store' })
+            const response = await fetch('/dsh-whale-ball-appearance/models', { cache: 'no-store' })
             if (response.ok) {
               const body = await response.json()
               catalog = body && body.value !== undefined ? body.value : body
@@ -2130,7 +2253,7 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
 
       async requestSelectModel(sessionId, selection) {
         try {
-          const response = await fetch('/dsh-quick-chat-appearance/select-model', {
+          const response = await fetch('/dsh-whale-ball-appearance/select-model', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ sessionId, ...selection }),
@@ -2261,6 +2384,16 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
             if (state.historyOpen || state.menuOpen) {
               event.preventDefault()
               this.closeMenus()
+              return
+            }
+            if (state.settingsOpen || state.focusOpen) {
+              event.preventDefault()
+              this.store.set({ settingsOpen: false, focusOpen: false })
+              return
+            }
+            if (this.pipWindow) {
+              event.preventDefault()
+              this.closePip(true)
             }
           }
           return
@@ -2276,6 +2409,11 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
           if (state.historyOpen || state.menuOpen) {
             event.preventDefault()
             this.store.set({ historyOpen: false, menuOpen: false })
+            return
+          }
+          if (state.settingsOpen || state.focusOpen) {
+            event.preventDefault()
+            this.store.set({ settingsOpen: false, focusOpen: false })
             return
           }
           if (this.pipWindow) {
@@ -2322,7 +2460,7 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
           return
         }
         try {
-          const response = await fetch('/dsh-quick-chat-appearance/open', { method: 'POST' })
+          const response = await fetch('/dsh-whale-ball-appearance/open', { method: 'POST' })
           if (!response.ok) throw new Error(`HTTP ${response.status}`)
           this.store.set({
             open: false,
@@ -2491,6 +2629,7 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
           skin: state.skin,
           colorMode: state.colorMode,
           colorModePinned: state.colorModePinned === true,
+          shotSessionId: state.shotSessionId,
           skinCustom: state.skinCustom,
         })
       }
@@ -2529,10 +2668,49 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
         this.persist()
       }
 
+      openFocus() {
+        this.store.set({ focusOpen: true, menuOpen: false, historyOpen: false })
+      }
+
+      closeFocus() {
+        this.store.set({ focusOpen: false })
+      }
+
+      toggleFocus() {
+        if (this.store.get().focusOpen) this.closeFocus()
+        else this.openFocus()
+      }
+
+      openSettings() {
+        this.store.set({ settingsOpen: true, menuOpen: false, historyOpen: false })
+      }
+
+      closeSettings() {
+        this.store.set({ settingsOpen: false })
+      }
+
       setSkin(skinId) {
         const next = typeof skinId === 'string' && skinId.length > 0 ? skinId : 'frost'
         this.store.set({ skin: next })
         this.persist()
+        // A chat background would paint over the skin, so choosing a skin clears it.
+        void this.clearChatBackground()
+      }
+
+      async clearChatBackground() {
+        try {
+          const response = await fetch('/dsh-whale-ball-appearance', { cache: 'no-store' })
+          if (!response.ok) return
+          const current = await response.json().catch(() => null)
+          if (!current || (current.chatBackgroundType !== 'color' && current.chatBackgroundType !== 'image')) return
+          await fetch('/dsh-whale-ball-appearance', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ chatBackgroundType: 'none' }),
+          })
+        } catch {
+          /* an older Host has no appearance API; the skin still applies */
+        }
       }
 
       setSkinColor(key, value) {
@@ -2551,7 +2729,7 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
 
       async refreshArchivedSessions() {
         try {
-          const response = await fetch('/dsh-quick-chat-appearance/archived-sessions', { cache: 'no-store' })
+          const response = await fetch('/dsh-whale-ball-appearance/archived-sessions', { cache: 'no-store' })
           if (!response.ok) return
           const payload = await response.json()
           const ids = payload && Array.isArray(payload.ids) ? payload.ids : []
@@ -3051,10 +3229,9 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
             this.liveQuestionRequests.delete(key)
             continue
           }
-          if (entry.sessionId && entry.sessionId !== state.sessionId) {
-            this.liveQuestionRequests.delete(key)
-            continue
-          }
+          // 我们接管了所有会话：别的会话里的 live 提问要留着，
+          // 删掉它会让原请求永远悬着（DSH 只能干等到超时）。
+          if (entry.sessionId && entry.sessionId !== state.sessionId) continue
           const ids = new Set(entry.questions.map((question) => question.id).filter(Boolean))
           const match = [...mergedQuestions.values()].find(
             (batch) =>
@@ -3182,6 +3359,12 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
 
       removeAttachment(id) {
         const state = this.store.get()
+        if (typeof state.shotAttachmentId === 'string' && state.shotAttachmentId === id) {
+          const shotFile = this.store.get().shotFile || ''
+          const suffix = shotFile ? `?file=${encodeURIComponent(shotFile)}` : ''
+          void fetch(`/dsh-whale-ball-appearance/shot-done${suffix}`, { method: 'POST' }).catch(() => {})
+          this.store.set({ shotFile: '', shotAttachmentId: '' })
+        }
         const target = state.attachments.find((attachment) => attachment.id === id)
         if (target && target.previewUrl) {
           try {
@@ -3460,16 +3643,60 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
         return null
       }
 
+      async bubbleApproval(id, request) {
+        try {
+          const title = typeof request.title === 'string' && request.title ? request.title : ''
+          const detail =
+            typeof request.displayReason === 'string' && request.displayReason
+              ? request.displayReason
+              : typeof request.reason === 'string'
+                ? request.reason
+                : ''
+          const response = await fetch('/dsh-whale-ball-appearance/approval-notify', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ id, title, detail }),
+          })
+          if (!response.ok) return ''
+          const deadline = Date.now() + 5 * 60 * 1000
+          while (Date.now() < deadline) {
+            await new Promise((resolve) => setTimeout(resolve, 1200))
+            try {
+              const answerResponse = await fetch(`/dsh-whale-ball-appearance/approval-answer?id=${encodeURIComponent(id)}`, { cache: 'no-store' })
+              if (!answerResponse.ok) continue
+              const payload = await answerResponse.json()
+              if (payload && payload.decision) return payload.decision
+            } catch {
+              /* host restarting */
+            }
+          }
+        } catch {
+          /* no host: fall back to the in-panel card */
+        }
+        return ''
+      }
+
       onApprovalRequest(owner, request, next) {
         const sessionId = this.remoteSessionOf(owner, request)
         const currentSessionId = this.store.get().sessionId
-        if (!currentSessionId || !sessionId || sessionId !== currentSessionId) return next()
         const id = typeof request.callId === 'string' && request.callId ? request.callId : `approval-${Date.now()}-${Math.random().toString(16).slice(2)}`
+        const bubble = this.bubbleApproval(id, request)
+        if (!currentSessionId || !sessionId || sessionId !== currentSessionId) {
+          return bubble.then((decision) => {
+            if (decision === 'allowed-once' || decision === 'rejected') return decision
+            return next()
+          })
+        }
         return new Promise((resolve) => {
           const entry = { id, resolve, signal: request.signal, settled: false }
           const finish = (outcome) => {
             if (entry.settled) return
             entry.settled = true
+            try {
+              fetch('/dsh-whale-ball-appearance/approval-dismiss', { method: 'POST' }).catch(() => {})
+            } catch {
+              /* noop */
+            }
             this.approvalRequests.delete(id)
             const state = this.store.get()
             this.store.set({ approvals: (Array.isArray(state.approvals) ? state.approvals : []).filter((item) => item.id !== id) })
@@ -3512,8 +3739,6 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
 
       onQuestionRequest(owner, request, next) {
         const sessionId = this.remoteSessionOf(owner, request)
-        const currentSessionId = this.store.get().sessionId
-        if (!currentSessionId || !sessionId || sessionId !== currentSessionId) return next()
         const questions = normalizeQuestionItems(request && request.questions)
         if (questions.length === 0) return next()
         const questionIds = questions.map((question) => question.id).filter(Boolean)
@@ -3534,6 +3759,7 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
           const entry = { callId, sessionId, questions, resolve, reject, signal: request.signal, settled: false }
           this.liveQuestionRequests.set(callId, entry)
           this.scheduleRebuild()
+          this.publishQuestionBubble(callId, questions)
           if (request.signal && typeof request.signal.addEventListener === 'function') {
             request.signal.addEventListener(
               'abort',
@@ -3574,13 +3800,153 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
         })
       }
 
+
+      // 面板可能因为导航/重载丢掉 publishQuestionBubble 的轮询闭包；
+      // 这里在 start() 里再挂一条常驻通道，把球上提交的答案捞回来。
+      async drainQuestionInbox() {
+        if (this.inboxBusy) return
+        this.inboxBusy = true
+        try {
+          const response = await fetch('/dsh-whale-ball-appearance/question-inbox', { cache: 'no-store' })
+          if (!response.ok) return
+          const payload = await response.json()
+          const pending = payload && payload.pending
+          if (!pending || typeof pending.id !== "string") return
+          const consume = () => fetch("/dsh-whale-ball-appearance/question-consume", { method: "POST" }).catch(() => {})
+          if (pending.defer || pending.dismiss) { await consume(); return }
+          const drafts = {}
+          let filled = 0
+          for (const [qid, entry] of Object.entries(pending.answers || {})) {
+            const selected = Array.isArray(entry && entry.selected) ? entry.selected : []
+            const custom = typeof (entry && entry.custom) === "string" ? entry.custom : ""
+            if (selected.length === 0 && !custom.trim()) continue
+            drafts[qid] = { selected, custom }
+            filled += 1
+          }
+          if (filled === 0) { await consume(); return }
+          if (this.liveQuestionRequests.has(pending.id)) {
+            await this.submitQuestionBatch(pending.id, false, drafts)
+            await consume()
+            return
+          }
+          if (this.standalone) return
+          const sessionId = this.store.get().sessionId
+          const userQuestions = this.ctx.remote && this.ctx.remote.userQuestions
+          if (!sessionId || !userQuestions || typeof userQuestions.answer !== "function") return
+          const answers = Object.entries(drafts).map(([qid, draft]) => ({
+            id: qid,
+            selected: draft.selected,
+            ...(draft.custom.trim() ? { custom: draft.custom.trim() } : {}),
+          }))
+          const result = await userQuestions.answer(sessionId, pending.id, { answers })
+          if (result && result.ok === false) throw new Error("answer failed")
+          await consume()
+        } catch {
+          /* host may be restarting */
+        } finally {
+          this.inboxBusy = false
+        }
+      }
+      async publishQuestionBubble(id, questions) {
+        if (!Array.isArray(questions) || questions.length === 0 || questions.length > 4) return
+        const payloadQuestions = questions
+          .filter((question) => question && typeof question.id === 'string')
+          .map((question) => ({
+            id: question.id,
+            header: question.header || '',
+            question: question.question || '',
+            multi: question.multiSelect === true,
+            options: (Array.isArray(question.options) ? question.options : []).map((option) => ({
+              label: option.label || '',
+              description: option.description || '',
+            })),
+          }))
+        if (payloadQuestions.length !== questions.length) return
+        try {
+          const response = await fetch('/dsh-whale-ball-appearance/question-notify', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ id, questions: payloadQuestions }),
+          })
+          if (!response.ok) return
+          const deadline = Date.now() + 10 * 60 * 1000
+          let seenActive = false
+          while (Date.now() < deadline) {
+            if (!this.liveQuestionRequests.has(id)) return
+            // 主窗口里答掉/跳过时，DSH 会把这条从 active 里摘掉；
+            // 那时把球上的气泡也收掉，否则两边状态不一致。
+            try {
+              const face = this.questionFace && typeof this.questionFace.getSnapshot === 'function' ? this.questionFace.getSnapshot() : null
+              const activeList = face && Array.isArray(face.active) ? face.active : null
+              if (activeList) {
+                const stillActive = activeList.some((batch) => batch && batch.callId === id)
+                if (stillActive) {
+                  seenActive = true
+                } else if (seenActive) {
+                  fetch('/dsh-whale-ball-appearance/question-dismiss', { method: 'POST' }).catch(() => {})
+                  return
+                }
+              }
+            } catch {
+              /* projection may be unavailable */
+            }
+            await new Promise((resolve) => setTimeout(resolve, 1000))
+            try {
+              const answerResponse = await fetch(`/dsh-whale-ball-appearance/question-answer?id=${encodeURIComponent(id)}`, { cache: 'no-store' })
+              if (!answerResponse.ok) continue
+              const payload = await answerResponse.json()
+              const answer = payload && payload.answer
+              if (!answer) continue
+              if (answer.defer || answer.dismiss) return
+              const drafts = {}
+              let filled = 0
+              for (const question of questions) {
+                const entry = answer.answers && answer.answers[question.id]
+                if (!entry) continue
+                const selected = Array.isArray(entry.selected) ? entry.selected : []
+                const custom = typeof entry.custom === 'string' ? entry.custom : ''
+                if (selected.length === 0 && !custom.trim()) continue
+                drafts[question.id] = { selected, custom }
+                filled += 1
+              }
+              if (filled === 0) continue
+              await this.submitQuestionBatch(id, false, drafts)
+              return
+            } catch {
+              /* host restarting */
+            }
+          }
+        } catch {
+          /* no host: the in-panel card still works */
+        }
+      }
+
       async submitQuestionBatch(callId, skip = false, draftsOverride = null) {
+        try {
+          fetch('/dsh-whale-ball-appearance/question-dismiss', { method: 'POST' }).catch(() => {})
+        } catch {
+          /* noop */
+        }
         const state = this.store.get()
-        const batch = this.questionBatch(callId)
+        // 球上提交的是 live 请求（callId 来自 onQuestionRequest），它在 DSH 的
+        // projection 里不一定有对应批次；先认 live，再退回 projection。
+        let liveFirst = this.liveQuestionRequests.get(callId)
+        if (!liveFirst) {
+          for (const [, entry] of this.liveQuestionRequests) {
+            if (entry && entry.callId === callId) {
+              liveFirst = entry
+              break
+            }
+          }
+        }
+        const batch = liveFirst
+          ? { callId, questions: liveFirst.questions || [] }
+          : this.questionBatch(callId)
         if (!batch || !callId) return
         const currentStatus = state.questionStates && state.questionStates[callId] ? state.questionStates[callId].status : 'open'
         if (currentStatus === 'submitting' || currentStatus === 'submitted' || batch.state === 'continued') return
-        const sessionId = state.sessionId
+        // 提问可能来自别的会话，优先用它自己的 sessionId
+        const sessionId = (liveFirst && liveFirst.sessionId) || batch.sessionId || state.sessionId
         if (!sessionId) return
         const drafts = draftsOverride || (state.questionDrafts && state.questionDrafts[callId]) || {}
         const answers = (batch.questions || [])
@@ -3588,10 +3954,12 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
           .map((question) => {
             if (skip) return { id: question.id, selected: [] }
             const draft = drafts[question.id] || { selected: [], custom: '' }
+            const draftSelected = Array.isArray(draft.selected) ? draft.selected : []
+            const draftCustom = typeof draft.custom === 'string' ? draft.custom : ''
             return {
               id: question.id,
-              selected: draft.selected,
-              ...(draft.custom.trim() ? { custom: draft.custom.trim() } : {}),
+              selected: draftSelected,
+              ...(draftCustom.trim() ? { custom: draftCustom.trim() } : {}),
             }
           })
         let live = this.liveQuestionRequests.get(callId)
@@ -3774,6 +4142,86 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
 
       // ---- desktop picture-in-picture -----------------------------------
 
+        async ensureShotSession() {
+          const stored = this.store.get().shotSessionId
+          if (stored && this.sessionExists(stored)) {
+            await this.attach(stored)
+            return true
+          }
+          const created = await this.createQuickSession()
+          if (!created) return false
+          this.store.set({ shotSessionId: created })
+          this.persist()
+          await this.attach(created)
+          return true
+        }
+
+        async refreshShot() {
+          let pending = null
+          try {
+            const response = await fetch('/dsh-whale-ball-appearance/shot-pending', { cache: 'no-store' })
+            if (!response.ok) throw new Error(`HTTP ${response.status}`)
+            const payload = await response.json()
+            pending = payload && payload.pending ? payload.pending : null
+          } catch {
+            pending = null
+          }
+          const current = this.store.get().shotPending
+          if (!pending) {
+            if (current) this.store.set({ shotPending: null })
+            return
+          }
+          if (current && current.file === pending.file) return
+          this.store.set({ shotPending: pending })
+          await this.attachShot(pending)
+        }
+
+        async attachShot(pending) {
+          if (!pending || !pending.file || this.store.get().shotBusy) return
+          this.store.set({ shotBusy: true })
+          try {
+            if (pending.mode !== 'ask') {
+              try {
+                await this.ensureShotSession()
+              } catch {
+                /* fall back to the current session */
+              }
+            }
+            const response = await fetch(
+              `/dsh-whale-ball-appearance/shot-image?file=${encodeURIComponent(pending.file)}`,
+              { cache: 'no-store' },
+            )
+            if (!response.ok) throw new Error(`HTTP ${response.status}`)
+            const blob = await response.blob()
+            const stamp = String(pending.file).replace(/^shot-/, '').replace(/\.png$/, '')
+            const file = new File([blob], `截图-${stamp}.png`, { type: 'image/png' })
+            this.addFiles([file])
+            try {
+              await fetch(`/dsh-whale-ball-appearance/shot-done?keep=1`, { method: 'POST' })
+            } catch {
+              /* the marker may already be gone */
+            }
+            const added = this.store.get().attachments || []
+            const newest = added.length > 0 ? added[added.length - 1] : null
+            this.store.set({
+              shotPending: null,
+              shotFile: pending.file,
+              shotAttachmentId: newest && newest.id ? newest.id : '',
+            })
+            if (pending.mode !== 'ask') {
+              const prompt = this.tr(
+                '把这张截图里的文字翻译成中文；如果原文就是中文就翻译成英文。只输出译文，保留原有换行与列表结构；图里没有文字就描述截图内容。',
+                'Translate the text in this screenshot into English; if it is already English, translate it into Chinese. Output the translation only and keep the original line breaks and list structure. If there is no text, describe what the screenshot shows.',
+              )
+              if (!this.store.get().draft) this.store.set({ draft: prompt })
+            }
+          } catch (error) {
+            this.notify(this.friendlyError(error, 'sendError'))
+          } finally {
+            this.store.set({ shotBusy: false })
+          }
+        }
+
       async togglePin() {
         if (this.pipWindow) {
           this.closePip(true)
@@ -3814,7 +4262,7 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
         doc.title = this.t('appName')
         const style = doc.createElement('style')
         style.setAttribute('data-dqc-style', '')
-        style.textContent = CSS + GLASS_CSS
+        style.textContent = CSS + GLASS_CSS + MAIN_BTN_CSS
         doc.head.append(style)
         const host = doc.createElement('div')
         host.className = 'dqc-pip-host'
@@ -4738,7 +5186,7 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
                     className: 'dqc-question-close',
                     title: L('关闭', 'Close'),
                     'aria-label': L('关闭提问卡片', 'Close question card'),
-                    onClick: () => controller.dismissQuestion(batch.callId),
+                    onClick: () => void controller.submitQuestionBatch(batch.callId, true),
                   },
                   h(Icon, { name: 'close', size: 12 }),
                 ),
@@ -4759,11 +5207,11 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
                 ? h(
                     'div',
                     { className: 'dqc-question-options' },
-                    question.options.map((option) =>
+                    question.options.map((option, optionIndex) =>
                       h(
                         'button',
                         {
-                          key: option.label,
+                          key: `${option.label}-${optionIndex}`,
                           type: 'button',
                           className: 'dqc-question-option',
                           'data-active': draft.selected.includes(option.label) ? 'true' : 'false',
@@ -4807,6 +5255,9 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
           : h(
               'div',
               { className: 'dqc-question-actions' },
+              questions.length === 1 && !questions[0].multiSelect
+                ? h('span', { className: 'dqc-question-hint' }, L('点选项即提交', 'Clicking an option submits'))
+                : null,
               h(
                 'button',
                 {
@@ -5164,16 +5615,45 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
       )
     }
 
-    function MoreMenu({ controller, state, t, menuRef, standalone, dark }) {
-      // Collapse state lives here: this component owns the about block, so a useState in
-      // Panel would be out of scope and crash the whole panel on open.
-      const [aboutOpen, setAboutOpen] = useState(false)
-      const skinName = (skin) => (skin.name[state.lang === 'en' ? 'en' : 'zh'])
+    // User-visible changes only: one line per change, newest version first.
+    const CHANGELOG = [
+      {
+        version: '1.1.0',
+        date: '2026-11-28',
+        items: [
+          { zh: '「更多」里可以检查更新；有新版时能复制一段升级指令交给 agent', en: 'Check for updates from the More menu; when there is a newer release you can copy an upgrade prompt for your agent' },
+          { zh: '只升不降：本地比线上新时只提示，不给升级按钮', en: 'Never downgrades: when the local build is newer it only says so' },
+        ],
+      },
+      {
+        version: '1.0.1',
+        date: '2026-11-24',
+        items: [
+          { zh: '关于页只保留一句话介绍、版本号与原作者署名', en: 'About now holds a one-line intro, the version and the original author credit' },
+          { zh: '新增「更新日志」，改动集中在这里查', en: 'New "Changelog" view — all changes live here' },
+        ],
+      },
+      {
+        version: '1.0.0',
+        date: '2026-11-22',
+        items: [
+          { zh: '鲸尾图标，跟随系统深浅色自动切换', en: 'Whale-tail icon that follows the system light/dark mode' },
+          { zh: '点一下展开对话、再点一下收起', en: 'Click the ball to open the chat, click again to close' },
+          { zh: '贴边时藏一半到屏幕外，鼠标移上去能拉回来', en: 'Snaps to the edge half off-screen and comes back when you drag it' },
+          { zh: '8 套主题皮肤（玻璃/暖砂/粗砂/雾面/青竹/亚麻/樱/午夜），支持自定义底色与强调色', en: '8 theme skins (Glass, Sand, Grit, Haze, Mint, Linen, Sakura, Midnight) plus custom base and accent colours' },
+          { zh: '布纹与颗粒是真实 CSS 纹理，不是图片', en: 'Weave and grain are real CSS textures, not images' },
+          { zh: '颜色模式三档：跟随系统 / 浅色 / 深色', en: 'Colour mode: follow system / light / dark' },
+          { zh: '会话下拉可切换全部会话，已归档的自动隐藏', en: 'Session menu lists every session; archived ones are hidden' },
+          { zh: '权限默认跟随「自动审查」插件，装了就用它', en: 'Permissions default to Auto review when that plugin is installed' },
+          { zh: '余额改成悬停气泡卡片', en: 'Balance shown as a card on hover' },
+          { zh: '面板尺寸对齐 412×608，窗口默认不置顶', en: 'Panel sized 412×608, window no longer always-on-top' },
+          { zh: '贴边位置按屏幕比例记住，换显示器不跑丢', en: 'Edge position is stored as a screen ratio, so it survives monitor changes' },
+        ],
+      },
+    ]
+
+    function SkinBox({ controller, state, t, extra }) {
       return h(
-        'div',
-        { className: 'dqc-menu', role: 'menu', ref: menuRef, 'data-dqc-menu': 'more', 'data-dqc-dark': dark ? 'true' : 'false' },
-        h('div', { className: 'dqc-menu-title' }, t('more')),
-        h(
           'div',
           { className: 'dqc-skin-box' },
           h('div', { className: 'dqc-skin-title' }, t('theme')),
@@ -5188,8 +5668,8 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
                   key: skin.id,
                   className: 'dqc-skin-dot',
                   'data-active': state.skin === skin.id ? 'true' : 'false',
-                  title: skinName(skin),
-                  'aria-label': skinName(skin),
+                  title: skinLabel(skin, state.lang),
+                  'aria-label': skinLabel(skin, state.lang),
                   style: { background: skin.swatch },
                   onClick: () => controller.setSkin(skin.id),
                 },
@@ -5290,7 +5770,256 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
               ),
               ]
             : null,
-        ),
+          extra || null,
+        )
+    }
+
+    function MoreMenu({ controller, state, t, menuRef, standalone, dark }) {
+      // Collapse state lives here: this component owns the about block, so a useState in
+      // Panel would be out of scope and crash the whole panel on open.
+      const [aboutOpen, setAboutOpen] = useState(false)
+      const [changelogOpen, setChangelogOpen] = useState(false)
+      const [update, setUpdate] = useState(null)
+      const [updateCopied, setUpdateCopied] = useState(false)
+      const [openHint, setOpenHint] = useState('')
+      const skinName = (skin) => (skin.name[state.lang === 'en' ? 'en' : 'zh'])
+      const plainVersion = (value) => String(value || '').replace(/^v/i, '').replace(/-.*$/, '')
+      const versionParts = (value) => {
+        const match = /^v?(\d+)\.(\d+)\.(\d+)/.exec(String(value ?? '').trim())
+        return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null
+      }
+      const relationOf = (current, tag) => {
+        const left = versionParts(tag)
+        const right = versionParts(current)
+        if (!left || !right) return 'unknown'
+        for (let index = 0; index < 3; index += 1) {
+          if (left[index] !== right[index]) return left[index] > right[index] ? 'newer' : 'older'
+        }
+        return 'same'
+      }
+      const checkViaBrowser = async () => {
+        // The host half only exists after DSH reloads; until then ask GitHub directly.
+        const response = await fetch('https://api.github.com/repos/JacobYixi/dsh-whale-ball/releases/latest', {
+          headers: { accept: 'application/vnd.github+json' },
+          cache: 'no-store',
+        })
+        if (!response.ok) throw new Error('http-' + response.status)
+        const release = await response.json()
+        const assets = Array.isArray(release.assets) ? release.assets : []
+        const tgz = assets.find((asset) => typeof asset?.name === 'string' && asset.name.endsWith('.tgz'))
+        return {
+          ok: true,
+          current: VERSION,
+          latest: release.tag_name,
+          relation: release.prerelease === true ? 'unknown' : relationOf(VERSION, release.tag_name),
+          prerelease: release.prerelease === true,
+          assetUrl: tgz ? tgz.browser_download_url : '',
+          pageUrl: release.html_url,
+          listUrl: 'https://github.com/JacobYixi/dsh-whale-ball/releases',
+          via: 'browser',
+        }
+      }
+      const runUpdateCheck = async () => {
+        setUpdate({ phase: 'busy' })
+        setUpdateCopied(false)
+        let data = null
+        try {
+          const response = await fetch(
+            '/dsh-whale-ball-appearance/update-check?current=' + encodeURIComponent(VERSION),
+            { cache: 'no-store' },
+          )
+          if (response.ok) data = await response.json()
+          else if (response.status === 404) data = { ok: false, reason: 'no-host' }
+          else data = { ok: false, reason: 'http-' + response.status }
+        } catch {
+          data = { ok: false, reason: 'network' }
+        }
+        if (data && data.reason === 'no-host') {
+          try {
+            data = await checkViaBrowser()
+          } catch {
+            data = { ok: false, reason: 'no-host' }
+          }
+        }
+        setUpdate({ phase: 'done', data })
+      }
+      const openExternal = async (target) => {
+        if (!target) return
+        setOpenHint('')
+        let opened = false
+        try {
+          const response = await fetch('/dsh-whale-ball-appearance/update-open', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ url: target }),
+          })
+          opened = response.ok
+        } catch {
+          opened = false
+        }
+        if (opened) return
+        // Host half not reloaded yet (or it refused): fall back to the page itself.
+        let win = null
+        try {
+          win = window.open(target, '_blank', 'noopener,noreferrer')
+        } catch {
+          win = null
+        }
+        if (win) return
+        try {
+          await navigator.clipboard.writeText(target)
+          setOpenHint(t('updateLinkCopied'))
+        } catch {
+          setOpenHint(target)
+        }
+      }
+      const upgradePrompt = (data) => {
+        const latest = plainVersion(data.latest)
+        const source = data.assetUrl || data.pageUrl || ''
+        return [
+          '请帮我把 DSH 插件 dsh-whale-ball 升级到 v' + latest + '。',
+          '',
+          '安装源：' + source,
+          '',
+          '步骤：',
+          '1. 用 dsh 的 bundle 安装方式从上面的 tgz 安装，覆盖现有的 dsh-whale-ball',
+          '2. 装完检查 profile 里 dsh-whale-ball 的版本号是 ' + latest,
+          '3. 提醒我重启 DSH，悬浮球才会换成新版本',
+          '如果安装失败，把错误原文贴给我，不要自己改插件文件。',
+        ].join('\n')
+      }
+      const copyUpgradePrompt = async (data) => {
+        const text = upgradePrompt(data)
+        try {
+          await navigator.clipboard.writeText(text)
+          setUpdateCopied(true)
+        } catch {
+          window.prompt(t('updateCopy'), text)
+        }
+      }
+      const renderUpdateResult = () => {
+        if (!update) return null
+        if (update.phase === 'busy') {
+          return h('div', { className: 'dqc-update' }, t('updateChecking'))
+        }
+        const data = update.data || {}
+        if (!data.ok) {
+          return h(
+            'div',
+            { className: 'dqc-update' },
+            h('div', null, t('updateFailed')),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'dqc-update-link',
+                onClick: () => openExternal(data.pageUrl || 'https://github.com/JacobYixi/dsh-whale-ball/releases'),
+              },
+              t('updateHistory') + ' ›',
+            ),
+          )
+        }
+        const local = plainVersion(data.current || VERSION)
+        const remote = plainVersion(data.latest)
+        const historyLink = h(
+          'button',
+          {
+            type: 'button',
+            className: 'dqc-update-link',
+            onClick: () => openExternal(data.listUrl || data.pageUrl),
+          },
+          t('updateHistory') + ' ›',
+        )
+        if (data.relation === 'newer') {
+          return h(
+            'div',
+            { className: 'dqc-update' },
+            h('div', { className: 'dqc-update-strong' }, t('updateAvailable', { version: remote })),
+            h(
+              'div',
+              { className: 'dqc-update-actions' },
+              h(
+                'button',
+                { type: 'button', className: 'dqc-update-btn', 'data-primary': 'true', onClick: () => openExternal(data.pageUrl) },
+                t('updateOpen'),
+              ),
+              h(
+                'button',
+                { type: 'button', className: 'dqc-update-btn', onClick: () => copyUpgradePrompt(data) },
+                updateCopied ? t('updateCopied') : t('updateCopy'),
+              ),
+            ),
+            historyLink,
+          )
+        }
+        if (data.relation === 'older') {
+          return h(
+            'div',
+            { className: 'dqc-update' },
+            h('div', { className: 'dqc-update-strong' }, t('updateOlder', { local, remote })),
+            historyLink,
+          )
+        }
+        if (data.relation === 'same') {
+          return h('div', { className: 'dqc-update' }, t('updateSame', { version: local }))
+        }
+        return h(
+          'div',
+          { className: 'dqc-update' },
+          h('div', null, t('updateUnknown', { local: local || '-', remote: remote || '-' })),
+          historyLink,
+        )
+      }
+      if (changelogOpen) {
+        return h(
+          'div',
+          {
+            className: 'dqc-menu',
+            role: 'menu',
+            ref: menuRef,
+            'data-dqc-menu': 'changelog',
+            'data-dqc-dark': dark ? 'true' : 'false',
+          },
+          h(
+            'div',
+            { className: 'dqc-menu-title dqc-menu-title-back' },
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'dqc-menu-back',
+                title: t('back'),
+                'aria-label': t('back'),
+                onClick: () => setChangelogOpen(false),
+              },
+              '‹',
+            ),
+            h('span', null, t('changelog')),
+          ),
+          h(
+            'div',
+            { className: 'dqc-changelog' },
+            CHANGELOG.map((entry) =>
+              h(
+                'div',
+                { key: entry.version, className: 'dqc-changelog-entry' },
+                h('div', { className: 'dqc-changelog-version' }, `${entry.version} · ${entry.date}`),
+                h(
+                  'div',
+                  { className: 'dqc-changelog-items' },
+                  entry.items.map((item, index) =>
+                    h('div', { key: index, className: 'dqc-changelog-item' }, `· ${state.lang === 'en' ? item.en : item.zh}`),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        )
+      }
+      return h(
+        'div',
+        { className: 'dqc-menu', role: 'menu', ref: menuRef, 'data-dqc-menu': 'more', 'data-dqc-dark': dark ? 'true' : 'false' },
+        h('div', { className: 'dqc-menu-title' }, t('more')),
         h(
           'button',
           {
@@ -5313,6 +6042,18 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
           },
           h('span', { className: 'dqc-menu-icon' }, h(Icon, { name: 'history', size: 14 })),
           h('span', { className: 'dqc-menu-label' }, t('history')),
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'dqc-menu-item',
+            onClick: () => controller.openSettings(),
+            role: 'menuitem',
+          },
+          h('span', { className: 'dqc-menu-icon' }, h(Icon, { name: 'sliders', size: 14 })),
+          h('span', { className: 'dqc-menu-label' }, t('appearanceSettings')),
+          h('span', { className: 'dqc-menu-trail' }, '\u203a'),
         ),
         h('div', { className: 'dqc-menu-sep' }),
         !standalone
@@ -5374,6 +6115,37 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
         h(
           'div',
           { className: 'dqc-empty-menu', style: { textAlign: 'left', padding: '7px 9px 6px' } },
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'dqc-menu-item',
+              disabled: update?.phase === 'busy',
+              onClick: () => runUpdateCheck(),
+            },
+            h('span', { className: 'dqc-menu-icon' }, '⟳'),
+            h('span', { className: 'dqc-menu-label' }, t('updateCheck')),
+            h(
+              'span',
+              { className: 'dqc-menu-trail' },
+              update && update.phase === 'done' && update.data?.relation === 'newer' ? '●' : '',
+            ),
+          ),
+          renderUpdateResult(),
+          openHint ? h('div', { className: 'dqc-update' }, openHint) : null,
+          h('div', { className: 'dqc-menu-sep', style: { margin: '6px 0' } }),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'dqc-menu-item',
+              onClick: () => setChangelogOpen(true),
+            },
+            h('span', { className: 'dqc-menu-icon' }, '≡'),
+            h('span', { className: 'dqc-menu-label' }, t('changelog')),
+            h('span', { className: 'dqc-menu-trail' }, '›'),
+          ),
+          h('div', { className: 'dqc-menu-sep', style: { margin: '6px 0' } }),
           h(
             'button',
             {
@@ -5572,7 +6344,7 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
         let lastLanguage = ''
         const load = async () => {
           try {
-            const res = await fetch('/dsh-quick-chat-appearance', { cache: 'no-store' })
+            const res = await fetch('/dsh-whale-ball-appearance', { cache: 'no-store' })
             if (!res.ok) return
             const body = await res.json().catch(() => null)
             if (!body || body.ok === false) return
@@ -5811,7 +6583,7 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
 
       const load = async () => {
         try {
-          const res = await fetch('/dsh-quick-chat-appearance', { cache: 'no-store' })
+          const res = await fetch('/dsh-whale-ball-appearance', { cache: 'no-store' })
           if (!res.ok) return null
           const body = await res.json().catch(() => null)
           if (body && body.ok !== false) {
@@ -5827,6 +6599,13 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
 
       useEffect(() => {
         void load()
+        const onRefresh = () => {
+          void load()
+        }
+        if (typeof window !== 'undefined') window.addEventListener('dqc:appearance-refresh', onRefresh)
+        return () => {
+          if (typeof window !== 'undefined') window.removeEventListener('dqc:appearance-refresh', onRefresh)
+        }
       }, [])
 
       useEffect(() => {
@@ -5868,7 +6647,7 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
         setBusy(true)
         setStatus('')
         try {
-          const res = await fetch('/dsh-quick-chat-appearance/appearance', {
+          const res = await fetch('/dsh-whale-ball-appearance/appearance', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify(payload),
@@ -6066,7 +6845,7 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
         setStatus('')
         try {
           const res = await fetch(
-            '/dsh-quick-chat-appearance/upload?target=' +
+            '/dsh-whale-ball-appearance/upload?target=' +
               target +
               '&name=' +
               encodeURIComponent(file.name || target),
@@ -6121,6 +6900,10 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
         width: `${Math.round(previewPx * previewAspect)}px`,
         height: `${previewPx}px`,
       }
+      if (ballKind === 'builtin') {
+        ballPreviewStyle.background = '#ffffff'
+        ballPreviewStyle.boxShadow = 'inset 0 0 0 1px rgba(20,20,28,.10)'
+      }
 
       const previewBall = {
         kind: ballKind,
@@ -6133,7 +6916,7 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
         ball: previewBall,
         className: 'dqc-set-ball',
         style: ballPreviewStyle,
-        fallback: h(BrandMark, { size: 26 }),
+        fallback: h(WhaleGlyph, { size: 26, color: ballKind === 'builtin' ? '#15151b' : '#ffffff' }),
       })
 
       const changeBallShape = (shape) => {
@@ -6193,7 +6976,7 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
         setBusy(true)
         setStatus('')
         try {
-          const response = await fetch(`/dsh-quick-chat-appearance/history-${action}`, {
+          const response = await fetch(`/dsh-whale-ball-appearance/history-${action}`, {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ kind, id }),
@@ -6261,7 +7044,7 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
       })
 
       const ballSwatches = [
-        [L('默认', 'Default'), null],
+        [L('跟随主题', 'Theme'), null],
         [L('蓝', 'Blue'), '#4d6bfe'],
         [L('墨', 'Ink'), '#1f2430'],
         [L('紫', 'Purple'), '#7c3aed'],
@@ -6334,7 +7117,7 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
                     'aria-label': label,
                     style: color
                       ? { background: color }
-                      : { background: 'linear-gradient(135deg,#86a8ff,#4d6bfe 55%,#2d3fbe)' },
+                      : { background: '#ffffff' },
                     'data-active':
                       (color === null && ballKind === 'builtin') ||
                       (color !== null && ballKind === 'color' && ballColor.toLowerCase() === color)
@@ -6343,7 +7126,7 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
                     disabled: busy,
                     onClick: () => save({ ball: color ? { kind: 'color', color } : { kind: 'builtin' } }),
                   },
-                  null,
+                  color === null ? h(WhaleGlyph, { size: 22 }) : null,
                 ),
               ),
               h(
@@ -6446,52 +7229,18 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
             'div',
             { className: 'dqc-set-inline' },
             backgroundPreview,
-            h(
-              'div',
-              { className: 'dqc-set-swatches' },
-              backgroundSwatches.map(([label, color]) =>
-                h(
+            backgroundType === 'none'
+              ? null
+              : h(
                   'button',
                   {
-                    key: label,
                     type: 'button',
-                    className: 'dqc-set-swatch',
-                    title: label,
-                    'aria-label': label,
-                    style:
-                      color && color !== 'none'
-                        ? { background: color }
-                        : {
-                            background:
-                              'repeating-conic-gradient(#e9edf5 0% 25%, #ffffff 0% 50%) 50% / 10px 10px',
-                          },
-                    'data-active':
-                      (color === 'none' && backgroundType === 'none') ||
-                      (typeof color === 'string' && color !== 'none' && backgroundType === 'color' &&
-                        backgroundColor.toLowerCase() === color)
-                        ? 'true'
-                        : 'false',
+                    className: 'dqc-set-btn dqc-set-btn-quiet',
                     disabled: busy,
-                    onClick: () =>
-                      save({
-                        chatBackground: color === 'none' ? { type: 'none' } : { type: 'color', color },
-                      }),
+                    onClick: () => save({ chatBackground: { type: 'none' } }),
                   },
-                  null,
+                  L('移除背景', 'Remove background'),
                 ),
-              ),
-              h(
-                'label',
-                { className: 'dqc-set-color' },
-                L('自定义', 'Custom'),
-                h('input', {
-                  type: 'color',
-                  value: backgroundColor,
-                  disabled: busy,
-                  onChange: (event) => save({ chatBackground: { type: 'color', color: event.target.value } }),
-                }),
-              ),
-            ),
           ),
           h(
             'div',
@@ -6987,6 +7736,300 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
       )
     }
 
+    // ---------------------------------------------------------------------
+    // Focus view: hosts the yoyo pomodoro widget inside the ball panel.
+    // The widget itself comes from the yoyo plugin (served by our host side),
+    // and the timer still lives in the yoyo host, so both windows agree.
+    // ---------------------------------------------------------------------
+
+    const YOYO_SCRIPT_URL = '/dsh-whale-ball-appearance/yoyo-widget.js'
+    const YOYO_STATE_URL = '/dsh-yoyo/state'
+    const YOYO_INTENT_URL = '/dsh-yoyo/intent'
+    let yoyoScriptPromise = null
+
+    function loadYoyoScript() {
+      if (typeof globalThis.createYoyoWidget === 'function') return Promise.resolve(true)
+      if (yoyoScriptPromise) return yoyoScriptPromise
+      yoyoScriptPromise = new Promise((resolve) => {
+        const script = document.createElement('script')
+        script.src = YOYO_SCRIPT_URL
+        script.async = true
+        script.onload = () => resolve(typeof globalThis.createYoyoWidget === 'function')
+        script.onerror = () => {
+          yoyoScriptPromise = null
+          resolve(false)
+        }
+        document.head.appendChild(script)
+      })
+      return yoyoScriptPromise
+    }
+
+    const YOYO_ZH = {
+      'timer.remaining': '剩余 {time}',
+      'timer.reset': '重置',
+      'phase.idle': '准备专注',
+      'phase.running': '专注中',
+      'phase.paused': '已暂停',
+      'phase.done': '完成',
+      'widget.title': 'Ladybug 专注',
+      'widget.expand': '展开专注小组件',
+      'widget.collapse': '收起专注小组件',
+      'widget.drag': '拖动悠悠球移动小组件，拖边缘调整大小',
+      'widget.start': '开始专注',
+      'widget.pause': '暂停',
+      'widget.resume': '继续',
+      'widget.again': '再来一轮',
+      'widget.reset': '重置',
+      'widget.hint': '拖动悠悠球移动，拖边缘缩放；收起后计时继续',
+      'widget.credit': '粉丝作品 · 非官方出品 · 与 ZAG / Toei Animation 无关',
+      'widget.info': '关于这个小组件',
+      'widget.infoTitle': '关于小组件',
+      'widget.sound': '完成铃声',
+      'widget.soundOn': '铃声：开',
+      'widget.soundOff': '铃声：关',
+      'widget.soundToggle': '切换完成铃声',
+      'widget.mute': '静音完成铃声',
+      'widget.unmute': '解除静音',
+      'widget.version': '版本 {version}',
+    }
+
+    function yoyoStorage(prefix) {
+      const wrap = (fn) => {
+        try {
+          return fn()
+        } catch {
+          return null
+        }
+      }
+      return {
+        getItem: (key) => wrap(() => window.localStorage.getItem(prefix + key)),
+        setItem: (key, value) => wrap(() => window.localStorage.setItem(prefix + key, value)),
+        removeItem: (key) => wrap(() => window.localStorage.removeItem(prefix + key)),
+      }
+    }
+
+    function SettingsView({ controller, state, t }) {
+      return h(
+        'div',
+        { className: 'dqc-focus dqc-settings' },
+        h(
+          'div',
+          { className: 'dqc-focus-head' },
+          h('div', { className: 'dqc-focus-title' }, t('appearanceSettings')),
+          h(
+            'button',
+            { type: 'button', className: 'dqc-focus-back', onClick: () => controller.closeSettings() },
+            t('back'),
+          ),
+        ),
+        h(
+          'div',
+          { className: 'dqc-settings-scroll' },
+          h(SkinBox, { controller, state, t }),
+          h(AppearanceSettings, null),
+          h(
+            'div',
+            { className: 'dqc-set-actions dqc-set-reset' },
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'dqc-set-btn dqc-set-btn-quiet',
+                onClick: () => {
+                  controller.setSkin('frost')
+                  controller.setColorMode('system')
+                  controller.store.set({ skinCustom: {} })
+                  void (async () => {
+                    const post = async (body) => {
+                      try {
+                        await fetch('/dsh-whale-ball-appearance/appearance', {
+                          method: 'POST',
+                          headers: { 'content-type': 'application/json' },
+                          body: JSON.stringify(body),
+                        })
+                      } catch {
+                        /* host not reloaded yet */
+                      }
+                    }
+                    await post({ ball: { kind: 'builtin' } })
+                    await post({ ball: { size: 48, shape: 'circle' } })
+                    await post({ chatBackground: { type: 'none' } })
+                    await post({ chatBackgroundCrop: null, chatBackgroundFit: 'cover', chatBackgroundPosition: 'center' })
+                    await post({ messageColors: { user: '', ai: '' } })
+                    await post({ assistantName: 'DeepSeek Harness' })
+                    if (typeof window !== 'undefined') window.dispatchEvent(new Event('dqc:appearance-refresh'))
+                  })()
+                },
+              },
+              t('resetLook'),
+            ),
+          ),
+        ),
+      )
+    }
+
+    function FocusView({ controller, state, t }) {
+      const hostRef = useRef(null)
+      const widgetRef = useRef(null)
+      const [status, setStatus] = useState('loading')
+      const [collapsed, setCollapsed] = useState(false)
+      useEffect(() => {
+        let disposed = false
+        let widget = null
+        let pollId = 0
+        const applyState = (next) => {
+          if (!next || !widget) return
+          try {
+            widget.adopt(next)
+          } catch {
+            /* a bad frame must not kill the view */
+          }
+        }
+        const pull = async () => {
+          try {
+            const response = await fetch(YOYO_STATE_URL, { cache: 'no-store' })
+            if (!response.ok) throw new Error('http-' + response.status)
+            const data = await response.json()
+            if (disposed) return
+            setStatus('ready')
+            applyState(data && data.state ? data.state : data)
+            try {
+              const current = widgetRef.current
+              const snap = current && typeof current.getState === 'function' ? current.getState() : null
+              if (!disposed) setCollapsed(Boolean(snap && snap.visible === false))
+            } catch {
+              /* a bad snapshot must not kill the view */
+            }
+          } catch {
+            if (!disposed) setStatus((current) => (current === 'ready' ? 'ready' : 'unavailable'))
+          }
+        }
+        const sendIntent = async (type) => {
+          try {
+            const response = await fetch(YOYO_INTENT_URL, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ type }),
+            })
+            const data = await response.json()
+            if (data && data.state) applyState(data.state)
+          } catch {
+            /* polling reports the failure */
+          }
+        }
+        const boot = async () => {
+          const loaded = await loadYoyoScript()
+          if (disposed) return
+          if (!loaded || !hostRef.current) {
+            setStatus('missing')
+            return
+          }
+          const factory = globalThis.createYoyoWidget
+          if (typeof factory !== 'function') {
+            setStatus('missing')
+            return
+          }
+          // The widget keeps its own size/open prefs; inside the panel we always want
+          // "fit the panel", not "remember the desktop size".
+          try {
+            const prefKey = 'whale-ball:yoyo:ladybug-yoyo-pomodoro:widget'
+            const roomW = (hostRef.current.clientWidth || 320) - 30
+            const roomH = (hostRef.current.clientHeight || 380) - 110
+            const target = Math.max(190, Math.min(230, roomW, roomH))
+            let pref = { open: true, size: target }
+            const rawPref = window.localStorage.getItem(prefKey)
+            if (rawPref) {
+              try {
+                pref = { ...JSON.parse(rawPref), open: true, size: target }
+              } catch {
+                /* fall back to the default above */
+              }
+            }
+            window.localStorage.setItem(prefKey, JSON.stringify(pref))
+          } catch {
+            /* seeding is best-effort */
+          }
+          try {
+            widget = factory({
+              container: hostRef.current,
+              theme: 'ladybug',
+              clock: 'external',
+              onIntent: sendIntent,
+              storage: yoyoStorage('whale-ball:yoyo:'),
+              ...(state.lang === 'en' ? {} : { locale: YOYO_ZH }),
+            })
+          } catch {
+            setStatus('missing')
+            return
+          }
+          // The widget restores its own "lid" state (closed by default), so open it
+          // explicitly — inside the panel we always want the full dial visible.
+          widgetRef.current = widget
+          try {
+            if (typeof widget.show === 'function') widget.show()
+          } catch {
+            /* opening is cosmetic */
+          }
+          await pull()
+          pollId = setInterval(pull, 1000)
+        }
+        void boot()
+        return () => {
+          disposed = true
+          if (pollId) clearInterval(pollId)
+          try {
+            if (widget && typeof widget.unmount === 'function') widget.unmount()
+          } catch {
+            /* ignore teardown races */
+          }
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [])
+      return h(
+        'div',
+        { className: 'dqc-focus', 'data-dqc-focus': '' },
+        h(
+          'div',
+          { className: 'dqc-focus-head' },
+          h('span', { className: 'dqc-focus-title' }, t('focusTitle')),
+          h(
+            'button',
+            { type: 'button', className: 'dqc-focus-back', onClick: () => controller.closeFocus() },
+            t('focusBack'),
+          ),
+        ),
+        collapsed
+          ? h(
+              'div',
+              { className: 'dqc-focus-collapsed' },
+              h('span', { className: 'dqc-focus-collapsed-text' }, t('focusCollapsed')),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'dqc-focus-expand',
+                  onClick: () => {
+                    try {
+                      widgetRef.current && widgetRef.current.show()
+                    } catch {
+                      /* ignore */
+                    }
+                    setCollapsed(false)
+                  },
+                },
+                t('focusExpand'),
+              ),
+            )
+          : null,
+        h('div', { className: 'dqc-focus-host', ref: hostRef }),
+        status === 'missing'
+          ? h('div', { className: 'dqc-focus-note' }, t('focusMissing'))
+          : status === 'unavailable'
+            ? h('div', { className: 'dqc-focus-note' }, t('focusUnavailable'))
+            : null,
+      )
+    }
+
     function Panel({ controller, pip, standalone }) {
       const state = useStore(controller.store)
       const t = useT(state.lang)
@@ -7442,6 +8485,8 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
               ),
             )
           : null,
+        state.focusOpen ? h(FocusView, { controller, state, t }) : null,
+        state.settingsOpen ? h(SettingsView, { controller, state, t }) : null,
         h(
           'header',
           {
@@ -7517,6 +8562,60 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
               },
               h(Icon, { name: 'compose', size: 15 }),
             ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'dqc-icon-btn',
+                onClick: () => controller.openFocus(),
+                title: t('focusTitle'),
+                'aria-label': t('focusTitle'),
+                'data-active': state.focusOpen ? 'true' : 'false',
+                'data-dqc-focus-btn': '',
+              },
+              h(Icon, { name: 'clock', size: 15 }),
+            ),
+            standalone
+              ? h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'dqc-icon-btn',
+                    onClick: () => {
+                      // state.sessionId 可能滞后（面板刚被 handoff、或重开过），点击时现取一次。
+                      const fromState = state.sessionId || ''
+                      let fromStore = ''
+                      try {
+                        fromStore = (controller.store.get().sessionId || '') + ''
+                      } catch {
+                        /* ignore */
+                      }
+                      let fromHook = ''
+                      try {
+                        if (typeof window.__dshCurrentSession === 'function') fromHook = window.__dshCurrentSession() || ''
+                      } catch {
+                        /* ignore */
+                      }
+                      const sessionId = fromStore || fromState || fromHook
+                      try {
+                        fetch('/dsh-whale-ball-appearance/session-probe', {
+                          method: 'POST',
+                          headers: { 'content-type': 'application/json' },
+                          body: JSON.stringify({ role: 'expand-click', target: sessionId, fromState, fromStore, fromHook }),
+                        }).catch(() => {})
+                      } catch {
+                        /* ignore */
+                      }
+                      const query = sessionId ? `&session=${encodeURIComponent(sessionId)}` : ''
+                      fetch(`/dsh-whale-ball-appearance/window?action=to-main${query}`, { method: 'POST' }).catch(() => {})
+                    },
+                    title: t('expandToMain'),
+                    'aria-label': t('expandToMain'),
+                    'data-dqc-expand-btn': '',
+                  },
+                  h(Icon, { name: 'expand', size: 15 }),
+                )
+              : null,
           ),
           h(
             'div',
@@ -7632,6 +8731,260 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
 
     const inject = ['slots', 'sessions', 'remote', 'remote.userQuestions', 'remote.workspace', 'remote.directoryPicker', 'uiSession']
 
+
+    const MAIN_BTN_CSS = `
+.dqc-main-min-btn{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;margin-left:6px;border-radius:999px;border:1px solid var(--dsw-alias-border-l2,rgba(20,20,28,.12));background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-secondary,#5a6070);line-height:1;cursor:pointer;font-family:inherit;transition:background .15s ease,color .15s ease,transform .15s ease}
+.dqc-main-min-btn:hover{background:var(--dsw-alias-bg-layer-2,#f3f5f9);color:var(--dsw-alias-label-primary,#15151b)}
+.dqc-main-min-btn:active{transform:scale(.97)}
+.dqc-main-min-btn svg{flex:none}
+`
+
+    // The main window has no slot for us, so anchor onto the chat header: prefer the
+    // "more" button, otherwise the right-most control in the top strip. React may re-render
+    // and drop our node, so a debounced MutationObserver puts it back.
+    function mountShrinkButton(controller) {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'dqc-main-min-btn'
+      btn.setAttribute('data-dqc-min-btn', '')
+      btn.innerHTML =
+        '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14h6v6"/><path d="M20 10h-6V4"/><path d="M14 10l7-7"/><path d="M3 21l7-7"/></svg>'
+
+      const lang = controller.store.get().lang
+      btn.title = lang === 'zh' ? '缩小到球' : 'Shrink to ball'
+      btn.setAttribute('aria-label', btn.title)
+
+      btn.addEventListener('click', async () => {
+        const norm = (value) =>
+          String(value || '')
+            .toLowerCase()
+            .replace(/\s*[—-]\s*DeepSeek Harness\s*$/, '')
+            .replace(/\s*\(\d+\)\s*$/, '')
+            .trim()
+        const fromState = controller.store.get().sessionId || ''
+        const rawTitle = (() => {
+          try {
+            return document.title || ''
+          } catch {
+            return ''
+          }
+        })()
+        const target = norm(rawTitle)
+        let snapshotCount = -1
+        let listSample = ''
+        let fromList = ''
+        let matchKind = ''
+        try {
+          const snapshot = controller.ctx.sessions.list.getSnapshot()
+          const byId = (snapshot && snapshot.byId) || {}
+          const entries = Object.entries(byId)
+          snapshotCount = entries.length
+          listSample = entries
+            .slice(0, 3)
+            .map(([id, summary]) => `${id}=>${summary && (summary.title || summary.displayTitle)}`)
+            .join(' | ')
+          const exact = entries.find(([, summary]) => norm(summary && (summary.title || summary.displayTitle)) === target)
+          const prefix = entries.find(([, summary]) => {
+            const candidate = norm(summary && (summary.title || summary.displayTitle))
+            return candidate && target && (candidate.startsWith(target) || target.startsWith(candidate))
+          })
+          if (exact) {
+            fromList = exact[0]
+            matchKind = 'exact'
+          } else if (prefix) {
+            fromList = prefix[0]
+            matchKind = 'prefix'
+          }
+        } catch (error) {
+          matchKind = `error:${error && error.message}`
+        }
+        const sessionId = fromState || fromList
+        const query = sessionId ? `&session=${encodeURIComponent(sessionId)}` : ''
+        try {
+          fetch('/dsh-whale-ball-appearance/session-probe', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              role: 'shrink-click',
+              target: sessionId,
+              fromState,
+              fromList,
+              matchKind,
+              snapshotCount,
+              listSample,
+              title: target,
+              href: (() => { try { return location.href } catch { return '' } })(),
+            }),
+          }).catch(() => {})
+        } catch {
+          /* ignore */
+        }
+        fetch(`/dsh-whale-ball-appearance/window?action=to-ball${query}`, { method: 'POST' }).catch(() => {})
+      })
+
+      const findAnchor = () => {
+        const all = Array.from(document.querySelectorAll('button,[role="button"]'))
+        const top = all.filter((el) => {
+          if (el === btn || btn.contains(el)) return false
+          const rect = el.getBoundingClientRect()
+          return rect.width > 8 && rect.height > 8 && rect.top >= 0 && rect.top < 150 && rect.left > window.innerWidth * 0.2
+        })
+        if (top.length === 0) return null
+        const labelled = top.find((el) =>
+          /(更多|more|菜单|menu)/i.test(`${el.getAttribute('aria-label') || ''} ${el.getAttribute('title') || ''}`),
+        )
+        if (labelled) return labelled
+        return top.sort((a, b) => b.getBoundingClientRect().right - a.getBoundingClientRect().right)[0]
+      }
+
+      let timer = 0
+      const place = () => {
+        if (btn.isConnected) return
+        const anchor = findAnchor()
+        if (!anchor || !anchor.parentElement) return
+        anchor.insertAdjacentElement('afterend', btn)
+      }
+      const schedule = () => {
+        if (timer) return
+        timer = window.setTimeout(() => {
+          timer = 0
+          place()
+        }, 250)
+      }
+
+      place()
+      const observer = new MutationObserver(schedule)
+      observer.observe(document.body, { childList: true, subtree: true })
+
+      // The ball hands a session over by asking us to open it; poll because the
+      // host cannot push into this window.
+      let adoptTimer = 0
+      let pendingMainSession = ''
+      const pollHandoff = () => {
+        adoptTimer = window.setTimeout(async () => {
+          try {
+            const response = await fetch('/dsh-whale-ball-appearance/window-pending', { cache: 'no-store' })
+            if (response.ok) {
+              const payload = await response.json()
+              const session = payload && payload.session
+              if (typeof session === 'string' && session) pendingMainSession = session
+            }
+          } catch {
+            /* host may be restarting */
+          }
+          if (pendingMainSession) {
+            const target = pendingMainSession
+            const api = (controller.ctx && controller.ctx.sessions) || {}
+            let openedBy = ''
+            try {
+              // 主窗口里"切会话"要交给 DSH 自己的会话 API；controller.selectHistory
+              // 只改插件自己的状态，改不动主界面，所以放最后兜底。
+              const uiWorkspace =
+                (typeof controller.ctx.get === 'function' && controller.ctx.get('uiWorkspace')) || null
+              if (uiWorkspace && typeof uiWorkspace.openSession === 'function') {
+                // DSH 自己的导航服务，主界面切会话走的就是它（dsh-client-ui-conversation）
+                await Promise.resolve(uiWorkspace.openSession(target))
+                openedBy = 'uiWorkspace.openSession'
+              } else if (typeof api.open === 'function') {
+                await Promise.resolve(api.open(target))
+                openedBy = 'ctx.sessions.open'
+              } else if (typeof api.activate === 'function') {
+                await Promise.resolve(api.activate(target))
+                openedBy = 'ctx.sessions.activate'
+              } else {
+                await Promise.resolve(controller.selectHistory(target))
+                openedBy = 'controller.selectHistory'
+              }
+              pendingMainSession = ''
+            } catch (error) {
+              openedBy = 'error:' + (error && error.message)
+            }
+            try {
+              fetch('/dsh-whale-ball-appearance/session-probe', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({
+                  role: 'adopt',
+                  target,
+                  openedBy,
+                  hasOpen: typeof api.open,
+                  apiKeys: Object.keys(api).slice(0, 12).join(','),
+                  hasUiWorkspace: Boolean(
+                    typeof controller.ctx.get === 'function' && controller.ctx.get('uiWorkspace'),
+                  ),
+                  pluginSession: controller.store.get().sessionId || '',
+                }),
+              }).catch(() => {})
+            } catch {
+              /* ignore */
+            }
+          }
+          pollHandoff()
+        }, 1500)
+      }
+      pollHandoff()
+
+      return () => {
+        observer.disconnect()
+        if (timer) window.clearTimeout(timer)
+        if (adoptTimer) window.clearTimeout(adoptTimer)
+        btn.remove()
+      }
+    }
+
+    function exposeSessionHooks(controller) {
+      try {
+        window.__dshController = controller
+        window.__dshOpenSession = async (sessionId) => {
+          const before = controller.store.get().sessionId || ''
+          if (typeof sessionId !== 'string' || sessionId.length === 0) return false
+          let ok = before === sessionId
+          let failure = ''
+          if (!ok) {
+            try {
+              await controller.selectHistory(sessionId)
+              ok = controller.store.get().sessionId === sessionId
+            } catch (error) {
+              failure = String((error && error.message) || error)
+            }
+          }
+          const probeKey = sessionId + ':' + before
+          const probeSeen = (window.__dshProbeSeen || (window.__dshProbeSeen = {}))
+          if (!probeSeen[probeKey]) {
+            probeSeen[probeKey] = true
+            try {
+              await fetch('/dsh-whale-ball-appearance/session-probe', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({
+                target: sessionId,
+                before,
+                after: controller.store.get().sessionId || '',
+                ok,
+                failure,
+                stateError: controller.store.get().error || '',
+                kind: controller.store.get().errorKind || '',
+                title: controller.store.get().title || '',
+              }),
+              })
+            } catch {
+              /* ignore */
+            }
+          }
+          return ok
+        }
+        window.__dshCurrentSession = () => {
+          try {
+            return controller.store.get().sessionId || ''
+          } catch {
+            return ''
+          }
+        }
+      } catch {
+        /* noop */
+      }
+    }
+
     function apply(ctx) {
       let style = document.getElementById('dsh-whale-ball-style')
       if (!style) {
@@ -7640,18 +8993,23 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
         style.setAttribute('data-plugin', PLUGIN_ID)
         document.head.append(style)
       }
-      style.textContent = CSS + GLASS_CSS
+      style.textContent = CSS + GLASS_CSS + MAIN_BTN_CSS
 
       const controller = new QuickChatController(ctx)
+      try {
+        window.__dshFocusOpen = () => controller.openFocus()
+        window.__dshFocusClose = () => controller.closeFocus()
+        window.__dshShotRefresh = () => { void controller.refreshShot() }
+      } catch {}
       ctx.effect(() => controller.start(), 'quick-chat: lifecycle')
       ctx.effect(
         () => () => {
           // Keep the style element across HMR re-applies: removing it here can race
           // with a new apply that reuses the existing element, leaving the settings
           // page and panel completely unstyled.
-          if (window.__dshQuickChat === controller) {
+          if (window.__dshWhaleBall === controller) {
             try {
-              delete window.__dshQuickChat
+              delete window.__dshWhaleBall
             } catch {
               /* noop */
             }
@@ -7660,6 +9018,7 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
         'quick-chat: handle',
       )
 
+      exposeSessionHooks(controller)
       if (controller.standalone) {
         const host = document.createElement('div')
         host.setAttribute('data-dqc-standalone-host', '')
@@ -7678,24 +9037,21 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
           'quick-chat: standalone window',
         )
       } else {
-        ctx.slots.inject('settings.section', function* () {
-          yield ctx.slots.register(
-            {
-              name: 'settings.section',
-              id: 'quick-chat-appearance',
-              order: 31,
-              label: () => trText(controller.store.get().lang, '悬浮球与外观', 'Ball & appearance'),
-            },
-            AppearanceSettings,
-          )
-        })
+        // Appearance settings live inside the ball panel now (see SettingsView);
+        // the DSH settings tab is intentionally not registered any more.
         const host = document.createElement('div')
         host.setAttribute('data-dqc-embedded-host', '')
         document.body.append(host)
         const root = ReactDOM.createRoot(host)
         root.render(h(QuickChatShell, { controller }))
+        const removeShrinkButton = mountShrinkButton(controller)
         ctx.effect(
           () => () => {
+            try {
+              removeShrinkButton()
+            } catch {
+              /* noop */
+            }
             try {
               root.unmount()
             } catch {
@@ -7708,7 +9064,7 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
       }
 
       try {
-        window.__dshQuickChat = controller
+        window.__dshWhaleBall = controller
       } catch {
         /* debugging handle is optional */
       }

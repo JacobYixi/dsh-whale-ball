@@ -68,6 +68,40 @@ public static class DshBalanceFetcher
         });
     }
 }
+public static class DshYoyoFetcher
+{
+    public static void FetchOverwrite(string url, string output)
+    {
+        Task.Run(() =>
+        {
+            string body = null, error = null;
+            try
+            {
+                using (var client = new WebClient())
+                {
+                    client.Proxy = null;
+                    client.Encoding = Encoding.UTF8;
+                    var task = client.DownloadStringTaskAsync(new Uri(url));
+                    if (!task.Wait(1500)) { error = "timeout"; }
+                    else { body = task.Result; }
+                }
+            }
+            catch (Exception ex) { error = (ex.InnerException ?? ex).Message; }
+            var temp = output + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllText(temp, error != null ? "ERROR:" + error : body, Encoding.UTF8);
+                if (File.Exists(output)) File.Delete(output);
+                File.Move(temp, output);
+            }
+            catch { }
+            finally
+            {
+                try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+            }
+        });
+    }
+}
 '@
 
 # A warm-up window must not steal focus when it appears off-screen on hover.
@@ -269,6 +303,7 @@ $script:webViewReady = $false
 $script:webViewVersion = ''
 $script:chatForm = $null
 $script:chatWebView = $null
+$script:ballMenu = $null
 $script:chatIdleTimer = $null
 $script:chatPrewarmed = $false
 $script:chatPrewarming = $false
@@ -291,6 +326,28 @@ $script:dpiX = 1.0
 $script:dpiY = 1.0
 $script:appearancePath = Join-Path $script:root 'appearance.json'
 $script:openRequestPath = Join-Path $script:root 'open.request'
+$script:ctlRequestPath = Join-Path $script:root 'ctl.request'
+$script:questionPath = Join-Path $script:root 'question.json'
+$script:questionAnswerPath = Join-Path $script:root 'question-answer.json'
+$script:questionWindow = $null
+$script:questionId = ''
+$script:approvalPath = Join-Path $script:root 'approval.json'
+$script:approvalAnswerPath = Join-Path $script:root 'approval-answer.json'
+$script:approvalWindow = $null
+$script:approvalId = ''
+$script:approvalDone = @{}
+$script:questionStamp = ''
+$script:questionSelections = @{}
+$script:questionInputs = @{}
+$script:questionButtons = @{}
+# Scratch files: one per yoyo tick / balance hover. Purge whatever a previous run left behind.
+try {
+  $scratch = @('yoyo-live.json.*.tmp', 'yoyo-live.json.tmp', 'balance-*.json', 'shot-pending*.tmp')
+  foreach ($pattern in $scratch) {
+    Get-ChildItem -LiteralPath $script:root -Filter $pattern -File -ErrorAction SilentlyContinue |
+      Remove-Item -Force -ErrorAction SilentlyContinue
+  }
+} catch { }
 $script:mediaRoot = Join-Path $script:root 'media'
 $script:gifTimer = $null
 $script:gifFrames = @()
@@ -428,6 +485,45 @@ function Get-CroppedBallFrame {
   }
 }
 
+function Get-BallDpi {
+  # Real composition DPI of the ball window. $script:dpiX is only filled in after the window
+  # exists, so anything that runs earlier (reading the saved position) must query it directly.
+  $scaleX = if ($script:dpiX -gt 0) { $script:dpiX } else { 1 }
+  $scaleY = if ($script:dpiY -gt 0) { $script:dpiY } else { 1 }
+  try {
+    $dpi = [System.Windows.Media.VisualTreeHelper]::GetDpi($window)
+    if ($dpi.DpiScaleX -gt 0) { $scaleX = [Math]::Max(0.5, $dpi.DpiScaleX) }
+    if ($dpi.DpiScaleY -gt 0) { $scaleY = [Math]::Max(0.5, $dpi.DpiScaleY) }
+  } catch {
+    # Fall back to whatever we already know.
+  }
+  return @{ x = $scaleX; y = $scaleY }
+}
+
+function Get-BallBounds {
+  # Clamp a ball position to the work area of the screen it sits on. Half-hidden peek is
+  # still allowed, but the ball can no longer sink into the taskbar strip.
+  param([double]$x, [double]$y)
+  $size = [double]$script:ballSize
+  $inset = ([double]$window.Width - $size) / 2
+  $half = $size / 2
+  $dpi = Get-BallDpi
+  $dpiX = $dpi.x
+  $dpiY = $dpi.y
+  $probe = New-Object System.Drawing.Point([int][Math]::Round($x * $dpiX), [int][Math]::Round($y * $dpiY))
+  $screen = [System.Windows.Forms.Screen]::FromPoint($probe)
+  if (-not $screen) { $screen = [System.Windows.Forms.Screen]::PrimaryScreen }
+  $area = $screen.WorkingArea
+  $minX = ($area.Left / $dpiX) - $half - $inset
+  $maxX = ($area.Right / $dpiX) + $half - $size - $inset
+  $minY = ($area.Top / $dpiY) - $half - $inset
+  $maxY = ($area.Bottom / $dpiY) + $half - $size - $inset
+  return @{
+    x = [Math]::Max($minX, [Math]::Min($maxX, $x))
+    y = [Math]::Max($minY, [Math]::Min($maxY, $y))
+  }
+}
+
 function Update-BallGeometry {
   if (-not $script:ball -or -not $script:window) { return }
   try {
@@ -469,7 +565,7 @@ function Update-BallGeometry {
       $script:ballSolid.Height = $ballHeight
     }
     if ($script:ballGlyph) {
-      $glyph = [Math]::Max(18, [Math]::Min($ballWidth, $ballHeight) * 0.52)
+      $glyph = [Math]::Max(18, [Math]::Min($ballWidth, $ballHeight) * 0.84)
       $script:ballGlyph.Width = $glyph
       $script:ballGlyph.Height = $glyph
     }
@@ -972,18 +1068,46 @@ function Set-ChatSurface {
   }
 }
 
-function Focus-MainWindow {
+function Get-MainWindowHandle {
+  # The host pid is the Node child; the window belongs to the Electron process.
   try {
     $process = Get-Process -Id $script:dshPid -ErrorAction Stop
-    $handle = $process.MainWindowHandle
+    if ($process.MainWindowHandle -ne [IntPtr]::Zero) { return $process.MainWindowHandle }
+  } catch { }
+  try {
+    $candidates = @(Get-Process -Name 'DeepSeek Harness' -ErrorAction SilentlyContinue |
+      Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero })
+    if ($candidates.Count -gt 0) { return $candidates[0].MainWindowHandle }
+  } catch { }
+  return [IntPtr]::Zero
+}
+
+function Focus-MainWindow {
+  try {
+    $handle = Get-MainWindowHandle
     if ($handle -ne [IntPtr]::Zero) {
       [void][DqcBallNative]::ShowWindow($handle, 9)
       [void][DqcBallNative]::SetForegroundWindow($handle)
       Write-BallLog 'focused DSH main window'
       return
     }
+    Write-BallLog 'focus main window: no window handle'
   } catch {
     Write-BallLog "focus main window failed: $_"
+  }
+}
+
+function Minimize-MainWindow {
+  try {
+    $handle = Get-MainWindowHandle
+    if ($handle -ne [IntPtr]::Zero) {
+      [void][DqcBallNative]::ShowWindow($handle, 6)
+      Write-BallLog 'minimized DSH main window'
+      return
+    }
+    Write-BallLog 'minimize main window: no window handle'
+  } catch {
+    Write-BallLog "minimize main window failed: $_"
   }
 }
 
@@ -1374,6 +1498,858 @@ function Open-BrowserChat {
   }
 }
 
+function Invoke-BallMenuAction {
+  param([string]$ActionId)
+  switch ($ActionId) {
+    'open' {
+      Close-BallMenu
+      if ($script:chatForm -and -not $script:chatForm.IsDisposed -and $script:chatForm.Visible -and ($script:chatForm.Left -gt -1000)) {
+        Hide-ChatWindow
+      } else {
+        Open-Chat
+      }
+    }
+    'focus' {
+      Close-BallMenu
+      Open-Chat
+      Start-Sleep -Milliseconds 280
+      try {
+        $core = $script:chatWebView.CoreWebView2
+        if ($core) { [void]$core.ExecuteScriptAsync("try{window.__dshFocusOpen&&window.__dshFocusOpen()}catch(e){}") }
+      } catch { }
+    }
+    'shot-translate' {
+      Close-BallMenu
+      Start-BallShot -Mode 'translate'
+    }
+    'shot-ask' {
+      Close-BallMenu
+      Start-BallShot -Mode 'ask'
+    }
+    'exit' {
+      Close-BallMenu
+      try { Close-ChatWindow } catch { }
+      try { $window.Close() } catch { }
+    }
+  }
+}
+
+function New-BallMenuRow {
+  param([string]$Text, $Foreground, $HoverBrush, [string]$ActionId)
+  $row = New-Object System.Windows.Controls.Border
+  $row.Background = [System.Windows.Media.Brushes]::Transparent
+  $row.CornerRadius = New-Object System.Windows.CornerRadius(8)
+  $row.Padding = New-Object System.Windows.Thickness(12, 8, 18, 8)
+  $row.Cursor = [System.Windows.Input.Cursors]::Hand
+  $row.Tag = @{ ActionId = $ActionId; Hover = $HoverBrush }
+  $label = New-Object System.Windows.Controls.TextBlock
+  $label.Text = $Text
+  $label.FontSize = 13
+  $label.FontFamily = New-Object System.Windows.Media.FontFamily('Microsoft YaHei UI')
+  $label.Foreground = $Foreground
+  $row.Child = $label
+  $row.Add_MouseEnter({
+    try { $sender.Background = $sender.Tag.Hover } catch { }
+  })
+  $row.Add_MouseLeave({
+    try { $sender.Background = [System.Windows.Media.Brushes]::Transparent } catch { }
+  })
+  $row.Add_MouseLeftButtonUp({
+    param($sender, $clickArgs)
+    try {
+      Invoke-BallMenuAction ([string]$sender.Tag.ActionId)
+    } catch {
+      Write-BallLog ("ball menu action failed: {0}" -f $_.Exception.Message)
+    }
+  })
+  return $row
+}
+
+function Close-BallMenu {
+  try {
+    if ($script:ballMenu -and -not $script:ballMenu.IsDisposed) { $script:ballMenu.Close() }
+  } catch { }
+  $script:ballMenu = $null
+}
+
+function Show-BallMenu {
+  try {
+    Close-BallMenu
+    $dark = ((Get-ThemeVariant) -eq 'dark')
+    $bgHex = if ($dark) { '#232329' } else { '#FFFFFF' }
+    $fgHex = if ($dark) { '#ECEEF4' } else { '#17171C' }
+    $edgeHex = if ($dark) { '#3C3C48' } else { '#E4E7EF' }
+    $hoverHex = if ($dark) { '#31313A' } else { '#F2F4F9' }
+    $fg = ConvertTo-BallBrush $fgHex
+    $hover = ConvertTo-BallBrush $hoverHex
+
+    $menu = New-Object System.Windows.Window
+    $menu.WindowStyle = [System.Windows.WindowStyle]::None
+    $menu.AllowsTransparency = $true
+    $menu.Background = [System.Windows.Media.Brushes]::Transparent
+    $menu.ShowInTaskbar = $false
+    $menu.Topmost = $true
+    $menu.ResizeMode = [System.Windows.ResizeMode]::NoResize
+    $menu.SizeToContent = [System.Windows.SizeToContent]::WidthAndHeight
+
+    $border = New-Object System.Windows.Controls.Border
+    $border.Background = ConvertTo-BallBrush $bgHex
+    $border.BorderBrush = ConvertTo-BallBrush $edgeHex
+    $border.BorderThickness = New-Object System.Windows.Thickness(1)
+    $border.CornerRadius = New-Object System.Windows.CornerRadius(12)
+    $border.Padding = New-Object System.Windows.Thickness(6)
+    $border.Margin = New-Object System.Windows.Thickness(14)
+    $shadow = New-Object System.Windows.Media.Effects.DropShadowEffect
+    $shadow.BlurRadius = 22
+    $shadow.ShadowDepth = 5
+    $shadow.Opacity = 0.24
+    $shadow.Direction = 270
+    $border.Effect = $shadow
+
+    $stack = New-Object System.Windows.Controls.StackPanel
+
+    $panelVisible = ($script:chatForm -and -not $script:chatForm.IsDisposed -and $script:chatForm.Visible)
+    if ($panelVisible) {
+      try {
+        $panelArea = [System.Windows.SystemParameters]::WorkArea
+        $panelVisible = (($script:chatForm.Left -lt $panelArea.Right) -and
+          (($script:chatForm.Left + $script:chatForm.Width) -gt $panelArea.Left) -and
+          ($script:chatForm.Top -lt $panelArea.Bottom) -and
+          (($script:chatForm.Top + $script:chatForm.Height) -gt $panelArea.Top))
+      } catch { }
+    }
+    $openText = if ($panelVisible) { '关闭悬浮球面板' } else { '打开悬浮球面板' }
+    $exitText = if ($script:state.labels -and $script:state.labels.exit) { [string]$script:state.labels.exit } else { '退出悬浮球' }
+
+    [void]$stack.Children.Add((New-BallMenuRow -Text $openText -Foreground $fg -HoverBrush $hover -ActionId 'open'))
+    [void]$stack.Children.Add((New-BallMenuRow -Text '专注' -Foreground $fg -HoverBrush $hover -ActionId 'focus'))
+
+    [void]$stack.Children.Add((New-BallMenuRow -Text '截图翻译' -Foreground $fg -HoverBrush $hover -ActionId 'shot-translate'))
+    [void]$stack.Children.Add((New-BallMenuRow -Text '截图提问' -Foreground $fg -HoverBrush $hover -ActionId 'shot-ask'))
+
+    $sep3 = New-Object System.Windows.Controls.Border
+    $sep3.Height = 1
+    $sep3.Margin = New-Object System.Windows.Thickness(8, 4, 8, 4)
+    $sep3.Background = ConvertTo-BallBrush $edgeHex
+    [void]$stack.Children.Add($sep3)
+
+    [void]$stack.Children.Add((New-BallMenuRow -Text $exitText -Foreground $fg -HoverBrush $hover -ActionId 'exit'))
+
+    $border.Child = $stack
+    $menu.Content = $border
+
+    $pos = [System.Windows.Forms.Cursor]::Position
+    $dpiX = if ($script:dpiX -gt 0) { $script:dpiX } else { 1 }
+    $dpiY = if ($script:dpiY -gt 0) { $script:dpiY } else { 1 }
+    $menu.Left = ($pos.X / $dpiX) + 8
+    $menu.Top = ($pos.Y / $dpiY) + 8
+
+    $menu.Add_Deactivated({
+      try { Close-BallMenu } catch { }
+    })
+    $menu.Add_KeyDown({
+      param($sender, $keyArgs)
+      try {
+        if ($keyArgs.Key -eq [System.Windows.Input.Key]::Escape) { Close-BallMenu }
+      } catch { }
+    })
+
+    $script:ballMenu = $menu
+    $menu.Show()
+    try {
+      $area = [System.Windows.SystemParameters]::WorkArea
+      $menuW = $menu.ActualWidth
+      $menuH = $menu.ActualHeight
+      if ($menuW -gt 0 -and (($menu.Left + $menuW) -gt $area.Right)) { $menu.Left = $area.Right - $menuW - 8 }
+      if ($menuH -gt 0 -and (($menu.Top + $menuH) -gt $area.Bottom)) { $menu.Top = $area.Bottom - $menuH - 8 }
+      if ($menu.Left -lt $area.Left) { $menu.Left = $area.Left + 8 }
+      if ($menu.Top -lt $area.Top) { $menu.Top = $area.Top + 8 }
+    } catch { }
+    $menu.Activate()
+    Write-BallLog 'ball menu shown'
+  } catch {
+    Write-BallLog ("ball menu failed: {0}" -f $_.Exception.Message)
+  }
+}
+
+#region 截图翻译 / 截图提问
+function Get-BallShotRoot {
+  try {
+    if ($StatePath) { return (Split-Path -Parent ([string]$StatePath)) }
+  } catch { }
+  return (Join-Path $env:LOCALAPPDATA 'dsh-whale-ball')
+}
+
+function Start-BallShot {
+  param([string]$Mode = 'translate')
+
+  Close-BallMenu
+  try { Add-Type -AssemblyName System.Drawing } catch { }
+  try { Add-Type -AssemblyName PresentationCore, PresentationFramework } catch { }
+
+  $vs = [System.Windows.Forms.SystemInformation]::VirtualScreen
+  if ($vs.Width -le 0 -or $vs.Height -le 0) { Write-BallLog 'shot: no virtual screen'; return }
+
+  try {
+    $shot = New-Object System.Drawing.Bitmap($vs.Width, $vs.Height)
+    $gfx = [System.Drawing.Graphics]::FromImage($shot)
+    $gfx.CopyFromScreen($vs.Left, $vs.Top, 0, 0, (New-Object System.Drawing.Size($vs.Width, $vs.Height)))
+    $gfx.Dispose()
+  } catch {
+    Write-BallLog ("shot: capture failed: {0}" -f $_.Exception.Message)
+    return
+  }
+
+  $dpiX = 1.0
+  $dpiY = 1.0
+  try { if ($script:dpiX) { $dpiX = [double]$script:dpiX } } catch { }
+  try { if ($script:dpiY) { $dpiY = [double]$script:dpiY } } catch { }
+  if ($dpiX -le 0) { $dpiX = 1.0 }
+  if ($dpiY -le 0) { $dpiY = 1.0 }
+
+  $dipW = $vs.Width / $dpiX
+  $dipH = $vs.Height / $dpiY
+
+  # bitmap -> WPF image source
+  $ms = New-Object System.IO.MemoryStream
+  $shot.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+  $ms.Position = 0
+  $image = New-Object System.Windows.Media.Imaging.BitmapImage
+  $image.BeginInit()
+  $image.CacheOption = [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad
+  $image.StreamSource = $ms
+  $image.EndInit()
+  $image.Freeze()
+
+  $overlay = New-Object System.Windows.Window
+  $overlay.WindowStyle = [System.Windows.WindowStyle]::None
+  $overlay.ResizeMode = [System.Windows.ResizeMode]::NoResize
+  $overlay.ShowInTaskbar = $false
+  $overlay.Topmost = $true
+  $overlay.AllowsTransparency = $false
+  $overlay.Background = [System.Windows.Media.Brushes]::Black
+  $overlay.Left = $vs.Left / $dpiX
+  $overlay.Top = $vs.Top / $dpiY
+  $overlay.Width = $dipW
+  $overlay.Height = $dipH
+  $overlay.Cursor = [System.Windows.Input.Cursors]::Cross
+
+  $canvas = New-Object System.Windows.Controls.Canvas
+  $canvas.Background = [System.Windows.Media.Brushes]::Black
+  $overlay.Content = $canvas
+
+  $picture = New-Object System.Windows.Controls.Image
+  $picture.Source = $image
+  $picture.Stretch = [System.Windows.Media.Stretch]::Fill
+  $picture.Width = $dipW
+  $picture.Height = $dipH
+  [void]$canvas.Children.Add($picture)
+
+  $mask = New-Object System.Windows.Shapes.Path
+  $mask.Fill = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromArgb(150, 0, 0, 0))
+  [void]$canvas.Children.Add($mask)
+
+  $border = New-Object System.Windows.Shapes.Rectangle
+  $border.Stroke = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromArgb(255, 77, 107, 254))
+  $border.StrokeThickness = 1.6
+  $border.Visibility = [System.Windows.Visibility]::Collapsed
+  [void]$canvas.Children.Add($border)
+
+  $hint = New-Object System.Windows.Controls.Border
+  $hint.Background = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromArgb(210, 22, 22, 28))
+  $hint.CornerRadius = New-Object System.Windows.CornerRadius(10)
+  $hint.Padding = New-Object System.Windows.Thickness(14, 8, 14, 8)
+  $hintText = New-Object System.Windows.Controls.TextBlock
+  $hintText.Text = if ($Mode -eq 'ask') { '拖选要截取的区域 · 截图后先预览、不会自动发送 · Esc 取消（提问）' } else { '拖选要截取的区域 · 截图后先预览、不会自动发送 · Esc 取消（翻译）' }
+  $hintText.Foreground = [System.Windows.Media.Brushes]::White
+  $hintText.FontSize = 12.5
+  $hintText.FontFamily = New-Object System.Windows.Media.FontFamily('Microsoft YaHei UI')
+  $hint.Child = $hintText
+  [System.Windows.Controls.Canvas]::SetLeft($hint, ($dipW - 420) / 2)
+  [System.Windows.Controls.Canvas]::SetTop($hint, 26)
+  [void]$canvas.Children.Add($hint)
+
+  $script:shotStart = $null
+  $script:shotRect = New-Object System.Windows.Rect(0, 0, 0, 0)
+
+  $updateMask = {
+    $r = $script:shotRect
+    $data = if ($r.Width -lt 1 -or $r.Height -lt 1) {
+      "F0 M0,0 H$dipW V$dipH H0 Z"
+    } else {
+      "F0 M0,0 H$dipW V$dipH H0 Z M$([double]$r.X),$([double]$r.Y) h$([double]$r.Width) v$([double]$r.Height) h-$([double]$r.Width) Z"
+    }
+    $mask.Data = [System.Windows.Media.Geometry]::Parse($data)
+  }
+
+  $canvas.Add_MouseLeftButtonDown({
+    param($sender, $eventArgs)
+    $p = $eventArgs.GetPosition($canvas)
+    $script:shotStart = $p
+    $script:shotRect = New-Object System.Windows.Rect($p.X, $p.Y, 0, 0)
+    $border.Visibility = [System.Windows.Visibility]::Visible
+    [System.Windows.Controls.Canvas]::SetLeft($border, $p.X)
+    [System.Windows.Controls.Canvas]::SetTop($border, $p.Y)
+    $border.Width = 0
+    $border.Height = 0
+    & $updateMask
+  })
+
+  $canvas.Add_MouseMove({
+    param($sender, $eventArgs)
+    if (-not $script:shotStart) { return }
+    $p = $eventArgs.GetPosition($canvas)
+    $x = [Math]::Min($script:shotStart.X, $p.X)
+    $y = [Math]::Min($script:shotStart.Y, $p.Y)
+    $w = [Math]::Abs($p.X - $script:shotStart.X)
+    $h = [Math]::Abs($p.Y - $script:shotStart.Y)
+    $script:shotRect = New-Object System.Windows.Rect($x, $y, $w, $h)
+    [System.Windows.Controls.Canvas]::SetLeft($border, $x)
+    [System.Windows.Controls.Canvas]::SetTop($border, $y)
+    $border.Width = $w
+    $border.Height = $h
+    & $updateMask
+  })
+
+  $canvas.Add_MouseLeftButtonUp({
+    param($sender, $eventArgs)
+    if (-not $script:shotStart) { return }
+    $r = $script:shotRect
+    $script:shotStart = $null
+    if ($r.Width -lt 8 -or $r.Height -lt 8) {
+      $mask.Data = [System.Windows.Media.Geometry]::Parse("F0 M0,0 H$dipW V$dipH H0 Z")
+      $border.Visibility = [System.Windows.Visibility]::Collapsed
+      return
+    }
+
+    $px = [int][Math]::Round($r.X * $dpiX)
+    $py = [int][Math]::Round($r.Y * $dpiY)
+    $pw = [int][Math]::Round($r.Width * $dpiX)
+    $ph = [int][Math]::Round($r.Height * $dpiY)
+    if ($px -lt 0) { $px = 0 }
+    if ($py -lt 0) { $py = 0 }
+    if (($px + $pw) -gt $shot.Width) { $pw = $shot.Width - $px }
+    if (($py + $ph) -gt $shot.Height) { $ph = $shot.Height - $py }
+
+    try {
+      $crop = $shot.Clone((New-Object System.Drawing.Rectangle($px, $py, $pw, $ph)), $shot.PixelFormat)
+      $root = Get-BallShotRoot
+      $shots = Join-Path $root 'shots'
+      if (-not (Test-Path $shots)) { [void](New-Item -ItemType Directory -Path $shots -Force) }
+      try {
+        Get-ChildItem -Path $shots -Filter 'shot-*.png' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+      } catch { }
+      $name = 'shot-{0}.png' -f (Get-Date -Format 'yyyyMMdd-HHmmss')
+      $crop.Save((Join-Path $shots $name), [System.Drawing.Imaging.ImageFormat]::Png)
+      $crop.Dispose()
+      $pending = [ordered]@{
+        file = $name
+        mode = $(if ($Mode -eq 'ask') { 'ask' } else { 'translate' })
+        width = $pw
+        height = $ph
+        ts = [int64]((Get-Date).ToUniversalTime() - (Get-Date '1970-01-01')).TotalMilliseconds
+      }
+      $pendingJson = $pending | ConvertTo-Json -Compress
+      [System.IO.File]::WriteAllText((Join-Path $root 'shot-pending.json'), $pendingJson, (New-Object System.Text.UTF8Encoding($false)))
+      Write-BallLog ("shot saved {0} {1}x{2} mode={3}" -f $name, $pw, $ph, $Mode)
+      $overlay.Close()
+      try { $shot.Dispose() } catch { }
+      Open-Chat
+      Start-Sleep -Milliseconds 320
+      try {
+        $core = $script:chatWebView.CoreWebView2
+        if ($core) { [void]$core.ExecuteScriptAsync("try{window.__dshShotRefresh&&window.__dshShotRefresh()}catch(e){}") }
+      } catch { }
+    } catch {
+      Write-BallLog ("shot: crop failed: {0}" -f $_.Exception.Message)
+      try { $overlay.Close() } catch { }
+    }
+  })
+
+  $overlay.Add_KeyDown({
+    param($sender, $eventArgs)
+    if ($eventArgs.Key -eq [System.Windows.Input.Key]::Escape) {
+      $script:shotStart = $null
+      try { $overlay.Close() } catch { }
+    }
+  })
+
+  $overlay.Add_Closed({
+    try { $shot.Dispose() } catch { }
+  })
+
+  [void]$overlay.ShowDialog()
+  try { $overlay.Content = $null } catch { }
+}
+#endregion
+
+function Close-BallQuestion {
+  $script:questionId = ''
+  if ($script:questionWindow -and -not $script:questionWindow.IsDisposed) {
+    try { $script:questionWindow.Close() } catch { }
+  }
+  $script:questionWindow = $null
+  $script:questionSelections = @{}
+  $script:questionInputs = @{}
+  $script:questionButtons = @{}
+}
+
+function Send-BallQuestionAnswer([bool]$Defer = $false) {
+  if (-not $script:questionId) { return }
+  try {
+    $answers = @{}
+    foreach ($key in @($script:questionSelections.Keys)) {
+      $sel = @()
+      if ($script:questionSelections[$key]) { $sel = @($script:questionSelections[$key]) }
+      $custom = ''
+      if ($script:questionInputs.ContainsKey($key) -and $script:questionInputs[$key]) {
+        $custom = [string]$script:questionInputs[$key].Text
+      }
+      $answers[$key] = @{ selected = $sel; custom = $custom }
+    }
+    $payload = @{ id = $script:questionId; answers = $answers; defer = $Defer } | ConvertTo-Json -Compress -Depth 6
+    [System.IO.File]::WriteAllText($script:questionAnswerPath, $payload, (New-Object System.Text.UTF8Encoding($false)))
+    Write-BallLog ("question answer: {0} question(s), defer={1}" -f $answers.Count, $Defer)
+  } catch {
+    Write-BallLog "question answer failed: $_"
+  }
+  Close-BallQuestion
+  if ($Defer) { Focus-MainWindow }
+}
+
+function Update-BallQuestionToggles([string]$QuestionId) {
+  $list = $script:questionSelections[$QuestionId]
+  if (-not $list) { $list = New-Object System.Collections.ArrayList }
+  $entries = $script:questionButtons[$QuestionId]
+  if (-not $entries) { return }
+  $dark = ((Get-ThemeVariant) -eq 'dark')
+  $chipHex = if ($dark) { '#2C2C36' } else { '#F4F6FB' }
+  $accentHex = if ($dark) { '#2A5BD7' } else { '#2F6BFF' }
+  $fgHex = if ($dark) { '#ECEEF4' } else { '#17171C' }
+  foreach ($entry in $entries) {
+    $on = ($list -contains $entry.label)
+    $entry.button.Background = ConvertTo-BallBrush ($(if ($on) { $accentHex } else { $chipHex }))
+    $entry.button.Foreground = if ($on) { [System.Windows.Media.Brushes]::White } else { ConvertTo-BallBrush $fgHex }
+  }
+}
+
+function Show-BallQuestion([string]$Id, $Questions) {
+  if ([string]::IsNullOrWhiteSpace($Id)) { return }
+  if ($script:questionId -eq $Id -and $script:questionWindow -and -not $script:questionWindow.IsDisposed) { return }
+  try {
+    Close-BallQuestion
+    $dark = ((Get-ThemeVariant) -eq 'dark')
+    $bgHex = if ($dark) { '#232329' } else { '#FFFFFF' }
+    $fgHex = if ($dark) { '#ECEEF4' } else { '#17171C' }
+    $mutedHex = if ($dark) { '#A6ACB9' } else { '#5A6070' }
+    $edgeHex = if ($dark) { '#3C3C48' } else { '#E4E7EF' }
+    $okHex = if ($dark) { '#2A5BD7' } else { '#2F6BFF' }
+    $chipHex = if ($dark) { '#2C2C36' } else { '#F4F6FB' }
+
+    $win = New-Object System.Windows.Window
+    $win.WindowStyle = [System.Windows.WindowStyle]::None
+    $win.AllowsTransparency = $true
+    $win.Background = [System.Windows.Media.Brushes]::Transparent
+    $win.ShowInTaskbar = $false
+    $win.Topmost = $true
+    $win.ResizeMode = [System.Windows.ResizeMode]::NoResize
+    $win.SizeToContent = [System.Windows.SizeToContent]::WidthAndHeight
+
+    $border = New-Object System.Windows.Controls.Border
+    $border.Background = ConvertTo-BallBrush $bgHex
+    $border.BorderBrush = ConvertTo-BallBrush $edgeHex
+    $border.BorderThickness = New-Object System.Windows.Thickness(1)
+    $border.CornerRadius = New-Object System.Windows.CornerRadius(12)
+    $border.Padding = New-Object System.Windows.Thickness(14, 12, 14, 12)
+    $border.Margin = New-Object System.Windows.Thickness(14)
+    $border.Width = 360
+    $shadow = New-Object System.Windows.Media.Effects.DropShadowEffect
+    $shadow.BlurRadius = 22
+    $shadow.ShadowDepth = 5
+    $shadow.Opacity = 0.24
+    $shadow.Direction = 270
+    $border.Effect = $shadow
+
+    $stack = New-Object System.Windows.Controls.StackPanel
+
+    $title = New-Object System.Windows.Controls.TextBlock
+    $title.Text = if (@($Questions).Count -gt 1) { ('DSH 有 {0} 个问题需要你回答' -f @($Questions).Count) } else { 'DSH 提问' }
+    $title.Foreground = ConvertTo-BallBrush $mutedHex
+    $title.FontSize = 11
+    [void]$stack.Children.Add($title)
+
+    $index = 0
+    foreach ($question in @($Questions)) {
+      $index += 1
+      $qid = ''
+      $text = ''
+      $header = ''
+      $multi = $false
+      $options = @()
+      try { $qid = [string]$question.id } catch { }
+      try { $text = [string]$question.question } catch { }
+      try { $header = [string]$question.header } catch { }
+      try { $multi = [bool]$question.multi } catch { }
+      try { $options = @($question.options) } catch { }
+      if ([string]::IsNullOrWhiteSpace($qid)) { continue }
+
+      if ($header) {
+        $head = New-Object System.Windows.Controls.TextBlock
+        $head.Text = $header
+        $head.Foreground = ConvertTo-BallBrush $mutedHex
+        $head.FontSize = 10.5
+        $head.Margin = New-Object System.Windows.Thickness(0, 10, 0, 0)
+        [void]$stack.Children.Add($head)
+      }
+
+      $body = New-Object System.Windows.Controls.TextBlock
+      $body.Text = $text
+      $body.Foreground = ConvertTo-BallBrush $fgHex
+      $body.FontSize = 13
+      $body.FontWeight = [System.Windows.FontWeights]::SemiBold
+      $body.Margin = New-Object System.Windows.Thickness(0, 4, 0, 0)
+      $body.TextWrapping = [System.Windows.TextWrapping]::Wrap
+      [void]$stack.Children.Add($body)
+
+      $script:questionSelections[$qid] = New-Object System.Collections.ArrayList
+      $script:questionButtons[$qid] = New-Object System.Collections.ArrayList
+
+      foreach ($option in $options) {
+        $label = ''
+        try { $label = [string]$option.label } catch { }
+        if ([string]::IsNullOrWhiteSpace($label)) { continue }
+        $button = New-Object System.Windows.Controls.Button
+        $button.Content = $label
+        $button.FontSize = 12
+        $button.HorizontalContentAlignment = [System.Windows.HorizontalAlignment]::Left
+        $button.Padding = New-Object System.Windows.Thickness(10, 6, 10, 6)
+        $button.Margin = New-Object System.Windows.Thickness(0, 6, 0, 0)
+        $button.Background = ConvertTo-BallBrush $chipHex
+        $button.Foreground = ConvertTo-BallBrush $fgHex
+        $button.BorderThickness = New-Object System.Windows.Thickness(0)
+        $button.Cursor = [System.Windows.Input.Cursors]::Hand
+        $button.Tag = ('{0}|{1}|{2}' -f $qid, $(if ($multi) { '1' } else { '0' }), $label)
+        $button.Add_Click({
+          param($sender, $args)
+          $parts = [string]$sender.Tag -split '\|', 3
+          if ($parts.Count -lt 3) { return }
+          $target = $parts[0]
+          $isMulti = ($parts[1] -eq '1')
+          $picked = $parts[2]
+          if (-not $script:questionSelections.ContainsKey($target)) {
+            $script:questionSelections[$target] = New-Object System.Collections.ArrayList
+          }
+          $bucket = $script:questionSelections[$target]
+          if ($isMulti) {
+            if ($bucket -contains $picked) { [void]$bucket.Remove($picked) } else { [void]$bucket.Add($picked) }
+          } else {
+            [void]$bucket.Clear()
+            [void]$bucket.Add($picked)
+          }
+          Update-BallQuestionToggles $target
+        })
+        [void]$script:questionButtons[$qid].Add(@{ label = $label; button = $button })
+        [void]$stack.Children.Add($button)
+      }
+
+      $box = New-Object System.Windows.Controls.TextBox
+      $box.FontSize = 12
+      $box.Padding = New-Object System.Windows.Thickness(8, 6, 8, 6)
+      $box.Margin = New-Object System.Windows.Thickness(0, 8, 0, 0)
+      $box.MinHeight = 30
+      $box.MaxHeight = 90
+      $box.AcceptsReturn = $true
+      $box.TextWrapping = [System.Windows.TextWrapping]::Wrap
+      $box.VerticalScrollBarVisibility = [System.Windows.Controls.ScrollBarVisibility]::Auto
+      $box.Background = ConvertTo-BallBrush $chipHex
+      $box.Foreground = ConvertTo-BallBrush $fgHex
+      $box.BorderThickness = New-Object System.Windows.Thickness(0)
+      $box.CaretBrush = ConvertTo-BallBrush $fgHex
+      $box.ToolTip = '也可以直接输入回答（Ctrl+Enter 提交）'
+      [void]$stack.Children.Add($box)
+      $script:questionInputs[$qid] = $box
+    }
+
+    $hint = New-Object System.Windows.Controls.TextBlock
+    $hint.Text = '选项可点选；也可以直接在框里打字，Ctrl+Enter 提交'
+    $hint.Foreground = ConvertTo-BallBrush $mutedHex
+    $hint.FontSize = 10.5
+    $hint.Margin = New-Object System.Windows.Thickness(2, 6, 0, 0)
+    $hint.TextWrapping = [System.Windows.TextWrapping]::Wrap
+    [void]$stack.Children.Add($hint)
+
+    $row = New-Object System.Windows.Controls.StackPanel
+    $row.Orientation = [System.Windows.Controls.Orientation]::Horizontal
+    $row.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Right
+    $row.Margin = New-Object System.Windows.Thickness(0, 10, 0, 0)
+
+    $deferButton = New-Object System.Windows.Controls.Button
+    $deferButton.Content = '去主窗口回答'
+    $deferButton.FontSize = 12
+    $deferButton.Padding = New-Object System.Windows.Thickness(10, 4, 10, 4)
+    $deferButton.Margin = New-Object System.Windows.Thickness(0, 0, 8, 0)
+    $deferButton.Background = ConvertTo-BallBrush $chipHex
+    $deferButton.Foreground = ConvertTo-BallBrush $mutedHex
+    $deferButton.BorderThickness = New-Object System.Windows.Thickness(0)
+    $deferButton.Add_Click({ Send-BallQuestionAnswer $true })
+    [void]$row.Children.Add($deferButton)
+
+    $submit = New-Object System.Windows.Controls.Button
+    $submit.Content = '提交'
+    $submit.FontSize = 12
+    $submit.Padding = New-Object System.Windows.Thickness(14, 4, 14, 4)
+    $submit.Background = ConvertTo-BallBrush $okHex
+    $submit.Foreground = [System.Windows.Media.Brushes]::White
+    $submit.BorderThickness = New-Object System.Windows.Thickness(0)
+    $submit.Add_Click({ Send-BallQuestionAnswer $false })
+    [void]$row.Children.Add($submit)
+
+    [void]$stack.Children.Add($row)
+    $scroll = New-Object System.Windows.Controls.ScrollViewer
+    $scroll.VerticalScrollBarVisibility = [System.Windows.Controls.ScrollBarVisibility]::Auto
+    $scroll.HorizontalScrollBarVisibility = [System.Windows.Controls.ScrollBarVisibility]::Disabled
+    $scroll.Content = $stack
+    $border.Child = $scroll
+    $win.Content = $border
+    # 问题多时内容会高于屏幕：按工作区高度封顶 + 可滚动，否则下面的按钮点不到
+    $workAreaQ = [System.Windows.SystemParameters]::WorkArea
+    $border.MaxHeight = [Math]::Max(280, ($workAreaQ.Height * 0.86))
+    # DragMove() 在 ScrollViewer 里会被吞掉，改成手动拖：记录起点 + Preview 事件里算位移
+    $script:qDrag = $false
+    $script:qStartCursor = [System.Windows.Point]::new(0, 0)
+    $script:qStartLeft = 0.0
+    $script:qStartTop = 0.0
+    $win.Add_PreviewMouseLeftButtonDown({
+      param($sender, $args)
+      try {
+        $src = $args.OriginalSource
+        $typeName = if ($src) { $src.GetType().Name } else { "" }
+        if ($typeName -match "Button|TextBox|ScrollBar|Thumb|RepeatButton") { return }
+        $script:qDrag = $true
+        $cursorPos = [System.Windows.Forms.Cursor]::Position
+        $script:qStartCursor = [System.Windows.Point]::new($cursorPos.X, $cursorPos.Y)
+        $script:qStartLeft = [double]$script:questionWindow.Left
+        $script:qStartTop = [double]$script:questionWindow.Top
+      } catch { }
+    })
+    $win.Add_PreviewMouseMove({
+      param($sender, $args)
+      if (-not $script:qDrag) { return }
+      try {
+        if ($args.LeftButton -ne [System.Windows.Input.MouseButtonState]::Pressed) { $script:qDrag = $false; return }
+        $cursorPos = [System.Windows.Forms.Cursor]::Position
+        $sx = if ($script:dpiX -gt 0) { $script:dpiX } else { 1 }
+        $sy = if ($script:dpiY -gt 0) { $script:dpiY } else { 1 }
+        $target = $script:questionWindow
+        $target.Left = $script:qStartLeft + (($cursorPos.X - $script:qStartCursor.X) / $sx)
+        $target.Top = $script:qStartTop + (($cursorPos.Y - $script:qStartCursor.Y) / $sy)
+      } catch { }
+    })
+    $win.Add_PreviewMouseLeftButtonUp({
+      param($sender, $args)
+      $script:qDrag = $false
+      try {
+        $target = $script:questionWindow
+        if (-not $target) { return }
+        $areaR = [System.Windows.SystemParameters]::WorkArea
+        $w = if ($target.ActualWidth -gt 0) { $target.ActualWidth } else { 388 }
+        $h = if ($target.ActualHeight -gt 0) { $target.ActualHeight } else { 300 }
+        if (($target.Left + $w) -gt $areaR.Right) { $target.Left = $areaR.Right - $w - 8 }
+        if (($target.Top + $h) -gt $areaR.Bottom) { $target.Top = $areaR.Bottom - $h - 8 }
+        if ($target.Left -lt $areaR.Left) { $target.Left = $areaR.Left + 8 }
+        if ($target.Top -lt $areaR.Top) { $target.Top = $areaR.Top + 8 }
+      } catch { }
+    })
+
+    $win.Add_KeyDown({
+      param($sender, $args)
+      if ($args.Key -eq [System.Windows.Input.Key]::Escape) { Send-BallQuestionAnswer $true }
+      if ($args.Key -eq [System.Windows.Input.Key]::Enter -and ([System.Windows.Input.Keyboard]::Modifiers -band [System.Windows.Input.ModifierKeys]::Control)) {
+        Send-BallQuestionAnswer $false
+      }
+    })
+    $win.Add_Loaded({
+      $timer = New-Object System.Windows.Threading.DispatcherTimer
+      $timer.Interval = [TimeSpan]::FromMinutes(10)
+      $timer.Add_Tick({
+        $timer.Stop()
+        Close-BallQuestion
+      })
+      $timer.Start()
+    })
+
+    $scaleX = if ($script:dpiX -gt 0) { $script:dpiX } else { 1 }
+    $anchor = $script:ball.PointToScreen((New-Object System.Windows.Point(0, 0)))
+    $ballLeftDip = $anchor.X / $scaleX
+    $ballTopDip = $anchor.Y / $scaleX
+    $area = [System.Windows.SystemParameters]::WorkArea
+    $win.Left = $ballLeftDip - 400
+    $win.Top = $ballTopDip - 120
+    if ($win.Left -lt $area.Left) { $win.Left = $area.Left + 8 }
+    if (($win.Left + 400) -gt $area.Right) { $win.Left = $area.Right - 400 }
+    if ($win.Top -lt $area.Top) { $win.Top = $area.Top + 8 }
+    if (($win.Top + 260) -gt $area.Bottom) { $win.Top = [Math]::Max($area.Top + 8, $area.Bottom - 260) }
+
+    $script:questionWindow = $win
+    $script:questionId = $Id
+    $win.Show()
+    $win.Activate()
+    # 内容高度只有 Show 之后才确定，按真实尺寸再夹一次，别让底部按钮落到屏外
+    try {
+      $realW = if ($win.ActualWidth -gt 0) { $win.ActualWidth } else { 400 }
+      $realH = if ($win.ActualHeight -gt 0) { $win.ActualHeight } else { 260 }
+      if (($win.Left + $realW) -gt $area.Right) { $win.Left = $area.Right - $realW - 8 }
+      if (($win.Top + $realH) -gt $area.Bottom) { $win.Top = $area.Bottom - $realH - 8 }
+      if ($win.Left -lt $area.Left) { $win.Left = $area.Left + 8 }
+      if ($win.Top -lt $area.Top) { $win.Top = $area.Top + 8 }
+      Write-BallLog ("question bubble placed: {0},{1} {2}x{3}" -f [int]$win.Left, [int]$win.Top, [int]$realW, [int]$realH)
+    } catch { }
+    Write-BallLog ("question bubble: {0} ({1} question(s))" -f $Id, @($Questions).Count)
+  } catch {
+    Write-BallLog "question bubble failed: $_"
+  }
+}
+
+function Close-BallApproval {
+  $script:approvalId = ''
+  if ($script:approvalWindow -and -not $script:approvalWindow.IsDisposed) {
+    try { $script:approvalWindow.Close() } catch { }
+  }
+  $script:approvalWindow = $null
+}
+
+function Send-BallApprovalDecision([string]$Decision) {
+  if (-not $script:approvalId) { return }
+  $script:approvalDone[$script:approvalId] = $true
+  try { Remove-Item -LiteralPath $script:approvalPath -Force -ErrorAction SilentlyContinue } catch { }
+  try {
+    $payload = @{ id = $script:approvalId; decision = $Decision } | ConvertTo-Json -Compress
+    [System.IO.File]::WriteAllText($script:approvalAnswerPath, $payload, (New-Object System.Text.UTF8Encoding($false)))
+    Write-BallLog ("approval answer: {0}" -f $Decision)
+  } catch {
+    Write-BallLog "approval answer failed: $_"
+  }
+  try { Remove-Item -LiteralPath $script:approvalPath -Force -ErrorAction SilentlyContinue } catch { }
+  Close-BallApproval
+}
+
+function Show-BallApproval([string]$Id, [string]$Title, [string]$Detail) {
+  if ([string]::IsNullOrWhiteSpace($Id)) { return }
+  if ($script:approvalDone.ContainsKey($Id)) { return }
+  if ($script:approvalId -eq $Id -and $script:approvalWindow -and -not $script:approvalWindow.IsDisposed) { return }
+  try {
+    Close-BallApproval
+    $dark = ((Get-ThemeVariant) -eq 'dark')
+    $bgHex = if ($dark) { '#232329' } else { '#FFFFFF' }
+    $fgHex = if ($dark) { '#ECEEF4' } else { '#17171C' }
+    $mutedHex = if ($dark) { '#A6ACB9' } else { '#5A6070' }
+    $edgeHex = if ($dark) { '#3C3C48' } else { '#E4E7EF' }
+    $okHex = if ($dark) { '#1F7A4D' } else { '#0F7B4F' }
+    $noHex = if ($dark) { '#5A3038' } else { '#FBE9EC' }
+    $noFgHex = if ($dark) { '#F2C3CB' } else { '#A8202F' }
+
+    $win = New-Object System.Windows.Window
+    $win.WindowStyle = [System.Windows.WindowStyle]::None
+    $win.AllowsTransparency = $true
+    $win.Background = [System.Windows.Media.Brushes]::Transparent
+    $win.ShowInTaskbar = $false
+    $win.Topmost = $true
+    $win.ResizeMode = [System.Windows.ResizeMode]::NoResize
+    $win.SizeToContent = [System.Windows.SizeToContent]::WidthAndHeight
+
+    $border = New-Object System.Windows.Controls.Border
+    $border.Background = ConvertTo-BallBrush $bgHex
+    $border.BorderBrush = ConvertTo-BallBrush $edgeHex
+    $border.BorderThickness = New-Object System.Windows.Thickness(1)
+    $border.CornerRadius = New-Object System.Windows.CornerRadius(12)
+    $border.Padding = New-Object System.Windows.Thickness(14, 12, 14, 12)
+    $border.Margin = New-Object System.Windows.Thickness(14)
+    $border.Width = 320
+    $shadow = New-Object System.Windows.Media.Effects.DropShadowEffect
+    $shadow.BlurRadius = 22
+    $shadow.ShadowDepth = 5
+    $shadow.Opacity = 0.24
+    $shadow.Direction = 270
+    $border.Effect = $shadow
+
+    $stack = New-Object System.Windows.Controls.StackPanel
+
+    $head = New-Object System.Windows.Controls.TextBlock
+    $head.Text = if ($Title) { $Title } else { '需要你的批准' }
+    $head.Foreground = ConvertTo-BallBrush $fgHex
+    $head.FontSize = 13
+    $head.FontWeight = [System.Windows.FontWeights]::SemiBold
+    $head.TextWrapping = [System.Windows.TextWrapping]::Wrap
+    [void]$stack.Children.Add($head)
+
+    $body = New-Object System.Windows.Controls.TextBlock
+    $body.Text = if ($Detail) { $Detail } else { '这个操作需要你确认。' }
+    $body.Foreground = ConvertTo-BallBrush $mutedHex
+    $body.FontSize = 12
+    $body.Margin = New-Object System.Windows.Thickness(0, 6, 0, 0)
+    $body.TextWrapping = [System.Windows.TextWrapping]::Wrap
+    [void]$stack.Children.Add($body)
+
+    $row = New-Object System.Windows.Controls.StackPanel
+    $row.Orientation = [System.Windows.Controls.Orientation]::Horizontal
+    $row.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Right
+    $row.Margin = New-Object System.Windows.Thickness(0, 12, 0, 0)
+
+    $reject = New-Object System.Windows.Controls.Button
+    $reject.Content = '拒绝'
+    $reject.FontSize = 12
+    $reject.Padding = New-Object System.Windows.Thickness(12, 4, 12, 4)
+    $reject.Margin = New-Object System.Windows.Thickness(0, 0, 8, 0)
+    $reject.Background = ConvertTo-BallBrush $noHex
+    $reject.Foreground = ConvertTo-BallBrush $noFgHex
+    $reject.BorderThickness = New-Object System.Windows.Thickness(0)
+    $reject.Add_Click({ Send-BallApprovalDecision 'rejected' })
+    [void]$row.Children.Add($reject)
+
+    $allow = New-Object System.Windows.Controls.Button
+    $allow.Content = '批准（仅这一次）'
+    $allow.FontSize = 12
+    $allow.Padding = New-Object System.Windows.Thickness(12, 4, 12, 4)
+    $allow.Background = ConvertTo-BallBrush $okHex
+    $allow.Foreground = [System.Windows.Media.Brushes]::White
+    $allow.BorderThickness = New-Object System.Windows.Thickness(0)
+    $allow.Add_Click({ Send-BallApprovalDecision 'allowed-once' })
+    [void]$row.Children.Add($allow)
+
+    [void]$stack.Children.Add($row)
+    $border.Child = $stack
+    $win.Content = $border
+
+    $win.Add_KeyDown({
+      param($sender, $args)
+      if ($args.Key -eq [System.Windows.Input.Key]::Escape) { Close-BallApproval }
+    })
+    $win.Add_Loaded({
+      $timer = New-Object System.Windows.Threading.DispatcherTimer
+      $timer.Interval = [TimeSpan]::FromMinutes(5)
+      $timer.Add_Tick({
+        $timer.Stop()
+        Close-BallApproval
+      })
+      $timer.Start()
+    })
+
+    $area = [System.Windows.SystemParameters]::WorkArea
+    $win.Left = $script:window.Left + 72
+    $win.Top = $script:window.Top - 96
+    if (($win.Left + 360) -gt $area.Right) { $win.Left = $area.Right - 360 }
+    if ($win.Top -lt $area.Top) { $win.Top = $script:window.Top + 72 }
+
+    $script:approvalWindow = $win
+    $script:approvalId = $Id
+    $win.Show()
+    $win.Activate()
+    Write-BallLog ("approval bubble: {0}" -f $Id)
+  } catch {
+    Write-BallLog "approval bubble failed: $_"
+  }
+}
+
 function Open-Chat {
   if (-not (Read-State)) { return }
   Write-BallLog 'open chat requested'
@@ -1650,16 +2626,43 @@ function New-BallTipCard {
   return $card
 }
 
+function Get-BallFocusRemainingText {
+  # '' when idle/done/unavailable; otherwise MM:SS of the pomodoro that is running right now.
+  if (-not $script:yoyoLivePath) { return '' }
+  try {
+    if (-not (Test-Path -LiteralPath $script:yoyoLivePath)) { return '' }
+    $raw = [System.IO.File]::ReadAllText($script:yoyoLivePath, [System.Text.Encoding]::UTF8)
+    if (-not $raw -or $raw.StartsWith('ERROR:')) { return '' }
+    $payload = $raw | ConvertFrom-Json
+    $phase = [string]$payload.state.phase
+    if ($phase -ne 'running' -and $phase -ne 'paused') { return '' }
+    $ms = [double]$payload.state.remainingMs
+    if ($ms -lt 0) { $ms = 0 }
+    $secs = [int][Math]::Floor($ms / 1000)
+    return ('{0:00}:{1:00}' -f [int][Math]::Floor($secs / 60), ($secs % 60))
+  } catch {
+    return ''
+  }
+}
+
+function Get-BallFocusRows {
+  $focusText = Get-BallFocusRemainingText
+  if (-not $focusText) { return @() }
+  return @(@{ caption = '专注剩余'; value = $focusText })
+}
+
 function Update-BallTipCard {
   if (-not $script:ball) { return }
   $tip = $script:ball.ToolTip
   if ($tip -isnot [System.Windows.Controls.ToolTip]) { return }
   $variant = 'light'
   try { $variant = Get-ThemeVariant } catch { }
-  $rows = $script:tipRows
-  if (-not $rows -or @($rows).Count -eq 0) {
+  $rows = @($script:tipRows)
+  if (-not $rows -or $rows.Count -eq 0) {
     $rows = @(@{ caption = $null; value = $script:balanceToolTipLabel })
   }
+  $focusRows = @(Get-BallFocusRows)
+  if ($focusRows.Count -gt 0) { $rows = @($rows) + $focusRows }
   $tip.Content = New-BallTipCard -Rows $rows -Variant $variant
 }
 
@@ -1779,6 +2782,8 @@ function Start-BallBalanceRequest {
   Stop-BallBalanceRequest
   $script:balanceGeneration++
   $script:balanceActiveGeneration = $script:balanceGeneration
+  Get-ChildItem -LiteralPath $script:root -Filter 'balance-*.json' -File -ErrorAction SilentlyContinue |
+    Remove-Item -Force -ErrorAction SilentlyContinue
   $path = Join-Path $script:root ('balance-' + [Guid]::NewGuid().ToString('N') + '.json')
   $script:balanceTempPath = $path
   try {
@@ -1823,7 +2828,7 @@ function Start-BallBalanceRequest {
 $createdNew = $false
 
 $createdNew = $false
-$mutex = New-Object System.Threading.Mutex($true, 'Local\dsh-quick-chat-ball', [ref]$createdNew)
+$mutex = New-Object System.Threading.Mutex($true, 'Local\dsh-whale-ball', [ref]$createdNew)
 if (-not $createdNew) {
   Write-BallLog 'another ball is already running'
   exit 0
@@ -1867,10 +2872,11 @@ try {
       </Ellipse>
       <Rectangle x:Name="BallSolid" Width="60" Height="60" Visibility="Collapsed" IsHitTestVisible="False" />
       <Ellipse x:Name="BallInnerRing" Width="55" Height="55" Stroke="#22FFFFFF" StrokeThickness="1" />
-      <Viewbox x:Name="BallGlyph" Width="31" Height="31" HorizontalAlignment="Center" VerticalAlignment="Center">
-        <Canvas Width="24" Height="24">
-          <Path Data="M6.2 3.2 C4.8 3.2 3.6 4.4 3.6 5.8 L3.6 18.4 L8.1 15.2 L18.2 15.2 C19.6 15.2 20.8 14 20.8 12.6 L20.8 5.8 C20.8 4.4 19.6 3.2 18.2 3.2 Z" Fill="#FFFFFFFF" />
-          <Path Data="M18 6.2 L18.8 8.2 L20.8 9 L18.8 9.8 L18 11.8 L17.2 9.8 L15.2 9 L17.2 8.2 Z" Fill="#FF4D6BFE" />
+      <Viewbox x:Name="BallGlyph" Width="52" Height="52" HorizontalAlignment="Center" VerticalAlignment="Center">
+        <Canvas Width="64" Height="64">
+          <Path Data="M32,26.6 C27,25.4 21,23.6 16.4,20.8 C13,18.6 11.4,16.6 11.6,15 C16,14.2 22,15.4 27,17.8 C29.4,19 31.2,21 32.2,23.4 C33.2,21 35,19 37.4,17.8 C42.4,15.4 48.4,14.2 52.8,15 C53,16.6 51.4,18.6 48,20.8 C43.4,23.6 37,25.4 32,26.6 Z M30.6,24.6 C32.2,33 36.6,41.4 43.4,50 L49.4,45.6 C42,37 36,28.4 33.4,23 Z"
+                Fill="#FFFFFFFF" Stroke="#FFFFFFFF" StrokeThickness="1.4" StrokeLineJoin="Round" />
+          <Ellipse Canvas.Left="49.6" Canvas.Top="32.2" Width="4.2" Height="4.2" Fill="#FFFFFFFF" Opacity="0.9" />
         </Canvas>
       </Viewbox>
       <Grid x:Name="BallMedia" Width="60" Height="60" Visibility="Collapsed" IsHitTestVisible="False">
@@ -1882,15 +2888,15 @@ try {
                       LoadedBehavior="Manual" UnloadedBehavior="Manual" IsMuted="True" Volume="0" />
       </Grid>
       <Ellipse x:Name="BallBorder" Width="60" Height="60" Stroke="#33FFFFFF" StrokeThickness="1" IsHitTestVisible="False" />
-      <Grid.ContextMenu>
-        <ContextMenu x:Name="BallMenu">
-          <MenuItem Header="Open desktop ball" />
-          <MenuItem Header="Close desktop ball" />
-          <Separator />
-          <MenuItem Header="Exit floating ball" />
-        </ContextMenu>
-      </Grid.ContextMenu>
     </Grid>
+    <Ellipse x:Name="YoyoRing" Width="66" Height="66" Visibility="Collapsed"
+             HorizontalAlignment="Center" VerticalAlignment="Center"
+             Stroke="#FFD81E36" StrokeThickness="3" Fill="Transparent"
+             IsHitTestVisible="False" RenderTransformOrigin="0.5,0.5">
+      <Ellipse.RenderTransform>
+        <RotateTransform Angle="-90" />
+      </Ellipse.RenderTransform>
+    </Ellipse>
   </Grid>
 </Window>
 "@
@@ -1909,17 +2915,22 @@ try {
   $script:ballSolid = $window.FindName('BallSolid')
   $script:ballInnerRing = $window.FindName('BallInnerRing')
   $script:ballBorder = $window.FindName('BallBorder')
+  $script:yoyoRing = $window.FindName('YoyoRing')
   if ($script:ballGradient) { $script:defaultBallFill = $script:ballGradient.Fill }
-  $menu = $ball.ContextMenu
-  $menuOpen = $menu.Items[0]
-  $menuClose = $menu.Items[1]
-  $menuExit = $menu.Items[3]
-
-  if ($script:state.labels) {
-    if ($script:state.labels.tooltip) { $ball.ToolTip = [string]$script:state.labels.tooltip }
-    if ($script:state.labels.open) { $menuOpen.Header = [string]$script:state.labels.open }
-    if ($script:state.labels.close) { $menuClose.Header = [string]$script:state.labels.close }
-    if ($script:state.labels.exit) { $menuExit.Header = [string]$script:state.labels.exit }
+  $script:yoyoStateUrl = ''
+  try {
+    $ballUri = [uri]([string]$script:state.url)
+    $token = ''
+    foreach ($pair in ([string]$ballUri.Query).TrimStart('?').Split('&')) {
+      $kv = $pair.Split('=', 2)
+      if ($kv.Length -eq 2 -and $kv[0] -eq 'token') { $token = $kv[1] }
+    }
+    if ($token) {
+      $script:yoyoStateUrl = ($ballUri.GetLeftPart([UriPartial]::Authority) + '/dsh-yoyo/state?token=' + $token)
+    }
+  } catch { }
+  if ($script:state.labels -and $script:state.labels.tooltip) {
+    $ball.ToolTip = [string]$script:state.labels.tooltip
   }
 
   $script:balanceToolTipLabel = if ($script:state.labels.tooltip) {
@@ -1939,6 +2950,7 @@ try {
   [System.Windows.Controls.ToolTipService]::SetHorizontalOffset($ball, 8)
   [System.Windows.Controls.ToolTipService]::SetVerticalOffset($ball, 8)
   $ball.ToolTip = $balanceToolTip
+  try { $balanceToolTip.Add_Opened({ try { Update-BallTipCard } catch { } }) } catch { }
   Update-BallTipCard
   [System.Windows.Controls.ToolTipService]::SetInitialShowDelay($ball, 450)
   [System.Windows.Controls.ToolTipService]::SetBetweenShowDelay($ball, 150)
@@ -2022,15 +3034,19 @@ try {
     $dy = ($current.Y - $script:startCursor.Y) / $script:dpiY
     if ([Math]::Abs($dx) + [Math]::Abs($dy) -gt 4) { $script:moved = $true }
     if ($script:moved) {
-      $peek = ([double]$script:ballSize / 2) + 12
-      $minX = [System.Windows.SystemParameters]::VirtualScreenLeft - $peek
-      $minY = [System.Windows.SystemParameters]::VirtualScreenTop - $peek
-      $maxX = $minX + [System.Windows.SystemParameters]::VirtualScreenWidth - $window.Width + (2 * $peek)
-      $maxY = $minY + [System.Windows.SystemParameters]::VirtualScreenHeight - $window.Height + (2 * $peek)
-      $window.Left = [Math]::Max($minX, [Math]::Min($maxX, $script:startLeft + $dx))
-      $window.Top = [Math]::Max($minY, [Math]::Min($maxY, $script:startTop + $dy))
+      $bounds = Get-BallBounds ($script:startLeft + $dx) ($script:startTop + $dy)
+      $window.Left = $bounds.x
+      $window.Top = $bounds.y
     }
   })
+  $ball.Add_MouseRightButtonUp({
+    try {
+      Show-BallMenu
+    } catch {
+      Write-BallLog ("ball right click failed: {0}" -f $_.Exception.Message)
+    }
+  })
+
   $ball.Add_MouseLeftButtonUp({
     if (-not $script:dragging) { return }
     $script:dragging = $false
@@ -2052,13 +3068,6 @@ try {
     }
   })
 
-  $menuOpen.Add_Click({ Open-Chat })
-  $menuClose.Add_Click({ Hide-ChatWindow })
-  $menuExit.Add_Click({
-    Close-ChatWindow
-    $window.Close()
-  })
-
   $work = [System.Windows.SystemParameters]::WorkArea
   $initialX = $work.Right - 104
   $initialY = $work.Bottom - 124
@@ -2070,8 +3079,9 @@ try {
       # Remap onto the current monitor layout when the saved fraction exists.
       $hasFraction = ($null -ne $saved.fx) -and ($null -ne $saved.fy)
       if ($hasFraction) {
-        $scaleX = if ($script:dpiX -gt 0) { $script:dpiX } else { 1 }
-        $scaleY = if ($script:dpiY -gt 0) { $script:dpiY } else { 1 }
+        $dpi = Get-BallDpi
+        $scaleX = $dpi.x
+        $scaleY = $dpi.y
         $screen = $null
         try {
           $centerX = [int](($candidateX + ($window.Width / 2)) * $scaleX)
@@ -2092,13 +3102,9 @@ try {
           Write-BallLog ("position remapped from fraction {0},{1} on {2} -> {3},{4}" -f $saved.fx, $saved.fy, $screen.DeviceName, [int]$candidateX, [int]$candidateY)
         }
       }
-      $peek = ([double]$script:ballSize / 2) + 12
-      $minX = [System.Windows.SystemParameters]::VirtualScreenLeft - $peek
-      $minY = [System.Windows.SystemParameters]::VirtualScreenTop - $peek
-      $maxX = $minX + [System.Windows.SystemParameters]::VirtualScreenWidth - $window.Width + (2 * $peek)
-      $maxY = $minY + [System.Windows.SystemParameters]::VirtualScreenHeight - $window.Height + (2 * $peek)
-      $initialX = [Math]::Max($minX, [Math]::Min($maxX, $candidateX))
-      $initialY = [Math]::Max($minY, [Math]::Min($maxY, $candidateY))
+      $bounds = Get-BallBounds $candidateX $candidateY
+      $initialX = $bounds.x
+      $initialY = $bounds.y
     }
   } catch {
     Write-BallLog "position read failed: $_"
@@ -2122,6 +3128,20 @@ try {
       Close-ChatWindow
       $window.Close()
       [System.Windows.Threading.Dispatcher]::CurrentDispatcher.InvokeShutdown()
+      return
+    }
+    # Keep the ball recoverable: it never shows in the taskbar, so a hidden or minimized
+    # ball window would be impossible to click again.
+    try {
+      if ($window.WindowState -eq [System.Windows.WindowState]::Minimized) {
+        $window.WindowState = [System.Windows.WindowState]::Normal
+      }
+      if (-not $window.IsVisible) {
+        $window.Show()
+        Write-BallLog 'ball window was hidden; restored'
+      }
+    } catch {
+      Write-BallLog "ball visibility watchdog failed: $_"
     }
   })
   $timer.Start()
@@ -2133,6 +3153,73 @@ try {
       (Get-Item -LiteralPath $script:appearancePath).LastWriteTimeUtc.Ticks.ToString()
     } else { '' }
   } catch { $script:appearanceStamp = '' }
+  function Update-YoyoRing {
+    # Keep the hover card honest even when the ring hides itself (idle/done). Rebuild only
+    # when the MM:SS label actually changes, and only while the card is open.
+    try {
+      $focusText = Get-BallFocusRemainingText
+      if ($focusText -ne $script:focusTipText) {
+        $script:focusTipText = $focusText
+        $tip = if ($script:ball) { $script:ball.ToolTip } else { $null }
+        if ($tip -and $tip.IsOpen) { Update-BallTipCard }
+      }
+    } catch {
+      # the tooltip must never break the ring
+    }
+    $ring = $script:yoyoRing
+    if (-not $ring) { return }
+    $payload = $null
+    try {
+      if (Test-Path -LiteralPath $script:yoyoLivePath) {
+        $raw = [System.IO.File]::ReadAllText($script:yoyoLivePath, [System.Text.Encoding]::UTF8)
+        if ($raw -and -not $raw.StartsWith('ERROR:')) { $payload = $raw | ConvertFrom-Json }
+      }
+    } catch { $payload = $null }
+    $phase = if ($payload) { [string]$payload.state.phase } else { '' }
+    if ($phase -ne 'running' -and $phase -ne 'paused') {
+      if ($ring.Visibility -ne 'Collapsed') { $ring.Visibility = 'Collapsed' }
+      return
+    }
+    $total = if ($payload.state.totalMs) { [double]$payload.state.totalMs } else { 1500000.0 }
+    $remaining = [double]$payload.state.remainingMs
+    if ($total -le 0) { $total = 1500000.0 }
+    $frac = 1.0 - ($remaining / $total)
+    if ($frac -lt 0) { $frac = 0.0 }
+    if ($frac -gt 1) { $frac = 1.0 }
+    $size = [double]$script:ballSize + 6
+    $thick = 3.0
+    $path = $size - $thick
+    $circumference = [Math]::PI * $path
+    $unit = $circumference / $thick
+    $ring.Width = $size
+    $ring.Height = $size
+    $dash = New-Object System.Windows.Media.DoubleCollection
+    $dash.Add([Math]::Max(0.0001, $frac * $unit))
+    $dash.Add([Math]::Max(0.0001, $unit - ($frac * $unit)))
+    $ring.StrokeDashArray = $dash
+    $ring.StrokeDashOffset = 0
+    $ring.Opacity = if ($phase -eq 'paused') { 0.35 } else { 1.0 }
+    if ($ring.Visibility -ne 'Visible') { $ring.Visibility = 'Visible' }
+  }
+
+  $script:yoyoLivePath = Join-Path $script:root 'yoyo-live.json'
+  $script:yoyoFails = 0
+  $script:yoyoTicks = 0
+  function Update-YoyoFetch {
+    if (-not $script:yoyoStateUrl) { return }
+    $script:yoyoTicks = $script:yoyoTicks + 1
+    if ($script:yoyoFails -ge 3 -and ($script:yoyoTicks % 5) -ne 0) { return }
+    try {
+      [DshYoyoFetcher]::FetchOverwrite($script:yoyoStateUrl, $script:yoyoLivePath)
+    } catch { }
+    try {
+      if (Test-Path -LiteralPath $script:yoyoLivePath) {
+        $raw = [System.IO.File]::ReadAllText($script:yoyoLivePath, [System.Text.Encoding]::UTF8)
+        if ($raw.StartsWith('ERROR:')) { $script:yoyoFails = $script:yoyoFails + 1 } else { $script:yoyoFails = 0 }
+      }
+    } catch { }
+  }
+
   $script:appearanceTimer = New-Object System.Windows.Threading.DispatcherTimer
   $script:appearanceTimer.Interval = [TimeSpan]::FromSeconds(1)
   $script:appearanceTimer.Add_Tick({
@@ -2142,6 +3229,96 @@ try {
         Write-BallLog 'open request from host'
         Open-Chat
       }
+      if (Test-Path -LiteralPath $script:ctlRequestPath) {
+        try {
+          $ctlRaw = Get-Content -LiteralPath $script:ctlRequestPath -Raw -ErrorAction Stop
+          Remove-Item -LiteralPath $script:ctlRequestPath -Force -ErrorAction SilentlyContinue
+          $ctl = $ctlRaw | ConvertFrom-Json
+          $ctlAction = [string]$ctl.action
+          Write-BallLog ("ctl request: {0}" -f $ctlAction)
+          switch ($ctlAction) {
+            'to-ball' {
+              Open-Chat
+              Minimize-MainWindow
+              $ctlSession = [string]$ctl.session
+              if ($ctlSession.Length -gt 0) {
+                $safeSession = ($ctlSession -replace '[^A-Za-z0-9_-]', '')
+                if ($safeSession.Length -gt 0) {
+                  $probe = "(function(){var t='" + $safeSession + "';if(!window.__dshOpenSession){return 'NO_HOOK'}window.__dshOpenSession(t);return 'started'})()"
+                  for ($attempt = 0; $attempt -lt 8; $attempt++) {
+                    try {
+                      [void]$script:chatWebView.CoreWebView2.ExecuteScriptAsync($probe)
+                    } catch {
+                      Write-BallLog "ctl session switch failed: $_"
+                    }
+                    Start-Sleep -Milliseconds 250
+                  }
+                  Write-BallLog ("ctl session handed to panel: {0}" -f $safeSession)
+                }
+              }
+              Activate-ChatWindow
+            }
+            'to-main' {
+              Hide-ChatWindow
+              Focus-MainWindow
+            }
+            'open' { Open-Chat }
+            'close' { Hide-ChatWindow }
+          }
+        } catch {
+          Write-BallLog "ctl request failed: $_"
+        }
+      }
+      try {
+        if (Test-Path -LiteralPath $script:approvalAnswerPath) {
+          $answerRaw = [System.IO.File]::ReadAllText($script:approvalAnswerPath, [System.Text.Encoding]::UTF8)
+          Remove-Item -LiteralPath $script:approvalAnswerPath -Force -ErrorAction SilentlyContinue
+          if ($answerRaw) {
+            $answer = $answerRaw | ConvertFrom-Json
+            if ($answer -and ([string]$answer.id -eq $script:approvalId)) {
+              $script:approvalDone[$script:approvalId] = $true
+              try { Remove-Item -LiteralPath $script:approvalPath -Force -ErrorAction SilentlyContinue } catch { }
+              Close-BallApproval
+            }
+          }
+        }
+        if (Test-Path -LiteralPath $script:approvalPath) {
+          $reqRaw = [System.IO.File]::ReadAllText($script:approvalPath, [System.Text.Encoding]::UTF8)
+          if ($reqRaw) {
+            $req = ($reqRaw -replace '^\uFEFF', '') | ConvertFrom-Json
+            if ($req -and $req.id) { Show-BallApproval ([string]$req.id) ([string]$req.title) ([string]$req.detail) }
+          }
+        } elseif ($script:approvalId) {
+          Close-BallApproval
+        }
+      } catch {
+        Write-BallLog "approval poll failed: $_"
+      }
+      try {
+        if ($script:questionId) {
+          if (Test-Path -LiteralPath $script:questionAnswerPath) {
+            $qAnswerRaw = [System.IO.File]::ReadAllText($script:questionAnswerPath, [System.Text.Encoding]::UTF8)
+            if ($qAnswerRaw) { Close-BallQuestion }
+          }
+        }
+        $qStamp = if (Test-Path -LiteralPath $script:questionPath) { (Get-Item -LiteralPath $script:questionPath).LastWriteTimeUtc.Ticks.ToString() } else { '' }
+        if (-not (Test-Path -LiteralPath $script:questionPath)) {
+          if ($script:questionId) { Close-BallQuestion }
+          $script:questionStamp = ''
+        } elseif ($qStamp -ne $script:questionStamp) {
+          $script:questionStamp = $qStamp
+          $qRaw = [System.IO.File]::ReadAllText($script:questionPath, [System.Text.Encoding]::UTF8)
+          if ($qRaw) {
+            $q = ($qRaw -replace '^\uFEFF', '') | ConvertFrom-Json
+            if ($q -and $q.id) {
+              Show-BallQuestion ([string]$q.id) $q.questions
+            }
+          }
+        }
+      } catch {
+        Write-BallLog "question poll failed: $_"
+      }
+
       $stamp = if (Test-Path -LiteralPath $script:appearancePath) {
         (Get-Item -LiteralPath $script:appearancePath).LastWriteTimeUtc.Ticks.ToString()
       } else { '' }
@@ -2149,6 +3326,8 @@ try {
         $script:appearanceStamp = $stamp
         Apply-BallAppearance (Read-Appearance)
       }
+      Update-YoyoFetch
+      Update-YoyoRing
       $variant = Get-ThemeVariant
       if ($variant -ne $script:themeVariant) {
         $script:themeVariant = $variant
