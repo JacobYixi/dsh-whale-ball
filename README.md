@@ -39,6 +39,10 @@ Windows 桌面上的一个小球，点一下就在当前 DSH 会话里说话。
 
 ## 安装
 
+**告诉 Agent：**
+
+> 装这个 DSH 插件：https://github.com/JacobYixi/dsh-whale-ball —— 没有 npm 也没有 git，直接下 zip 解压到 profile 的 `node_modules` 再登记 bundle 就行。
+
 装好后球会在 DSH 启动时自动出现，位置会记住。
 
 **方式一：插件市场**（上架后）

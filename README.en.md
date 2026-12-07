@@ -39,6 +39,10 @@ This is a **fork of [han8421/dsh-desktop-ball](https://github.com/han8421/dsh-de
 
 ## Install
 
+**Tell your agent:**
+
+> Install this DSH plugin: https://github.com/JacobYixi/dsh-whale-ball — no npm, no git; unzip into the profile's `node_modules` and register the bundle.
+
 Once installed the ball appears when DSH starts, and remembers where you put it.
 
 **Option 1: plugin marketplace** (once listed)
