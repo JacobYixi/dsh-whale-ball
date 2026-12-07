@@ -39,10 +39,17 @@ Windows 桌面上的一个小球，点一下就在当前 DSH 会话里说话。
 
 ## 安装
 
-**方式一：插件市场**（上架后）
-在 DSH 里打开 插件 → 发现，搜索「鲸尾悬浮球」或 `dsh-whale-ball`。
+**方式一：dsh-market 插件市场**（收录后）
 
-**方式二：手动装包**
+先把这个市场本身装上，一次就好：
+
+```powershell
+dsh plugin --profile web add dshmarket
+```
+
+重启 `dsh web` 后，打开 **插件 → 插件市场**（dsh 0.2.1+；旧版在 设置 → 插件市场），搜索「鲸尾悬浮球」或 `dsh-whale-ball`，点安装即可。市场会从 npm / GitHub 取包，装完刷新页面大多直接生效。
+
+**方式二：手动装包**（需要本机有 Node.js / npm）
 
 ```powershell
 # 在 DSH 的 profile 目录里装（路径按你的实际 profile 调整）
@@ -52,7 +59,7 @@ npm install dsh-whale-ball
 
 然后在同一个目录的 `package.json` 里，把 `dsh-whale-ball` 加进 `dsh.profile.bundles` 数组，重启 DSH。
 
-**方式三：从源码**
+**方式三：从源码**（需要 git 与 npm）
 
 ```powershell
 git clone https://github.com/JacobYixi/dsh-whale-ball.git

@@ -39,10 +39,17 @@ This is a **fork of [han8421/dsh-desktop-ball](https://github.com/han8421/dsh-de
 
 ## Install
 
-**Option 1: plugin marketplace** (once listed)
-In DSH open Plugins → Discover and search for “鲸尾悬浮球” or `dsh-whale-ball`.
+**Option 1: the dsh-market plugin market** (once listed)
 
-**Option 2: install the package**
+Install the market itself first — one command:
+
+```powershell
+dsh plugin --profile web add dshmarket
+```
+
+Restart `dsh web`, then open **Plugins → Plugin Market** (dsh 0.2.1+; older hosts: Settings → Plugin Market), search for "鲸尾悬浮球" or `dsh-whale-ball` and press Install. The market pulls from npm / GitHub, and most plugins go live after a page refresh.
+
+**Option 2: install the package** (needs Node.js / npm on this machine)
 
 ```powershell
 # inside your DSH profile directory (adjust the path to your setup)
@@ -52,7 +59,7 @@ npm install dsh-whale-ball
 
 Then add `dsh-whale-ball` to the `dsh.profile.bundles` array in that directory’s `package.json` and restart DSH.
 
-**Option 3: from source**
+**Option 3: from source** (needs git and npm)
 
 ```powershell
 git clone https://github.com/JacobYixi/dsh-whale-ball.git
