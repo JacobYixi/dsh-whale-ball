@@ -64,8 +64,6 @@ npm link C:\path\to\dsh-whale-ball      # 或 npm install C:\path\to\dsh-whale-b
 
 **方式四：把这句话直接发给 Agent**（本机没有 npm / git 时最省事）
 
-**告诉 Agent：**
-
 > 装这个 DSH 插件：https://github.com/JacobYixi/dsh-whale-ball —— 没有 npm 也没有 git，直接下 zip 解压到 profile 的 `node_modules` 再登记 bundle 就行。
 
 装好后球会在 DSH 启动时自动出现，位置会记住。

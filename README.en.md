@@ -62,8 +62,6 @@ cd dsh-whale-ball
 
 **Option 4: hand the sentence to your agent** (easiest when there is no npm or git)
 
-**Tell your agent:**
-
 > Install this DSH plugin: https://github.com/JacobYixi/dsh-whale-ball — no npm, no git; unzip into the profile's `node_modules` and register the bundle.
 
 Once installed the ball appears when DSH starts, and remembers where you put it.
