@@ -241,7 +241,7 @@ node --check client.js
 
 ## 许可与致谢
 
-MIT。原版版权声明为「dsh-desktop-ball contributors」（作者 [han8421](https://github.com/han8421)），本项目在其基础上修改，详见 `LICENSE`。
+MIT。原版版权声明为「dsh-desktop-ball contributors」（作者 [han8421](https://github.com/han8421)）；本项目的改动与维护由 [@JacobYixi](https://github.com/JacobYixi) 署名，本项目在其基础上修改，详见 `LICENSE`。
 
 鲸尾图标为本项目自绘的原创矢量；DSH 官方鲸鱼标志不属于本项目。
 
