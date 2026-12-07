@@ -236,6 +236,6 @@ node --check client.js
 
 ## Licence
 
-MIT. Upstream copyright belongs to [han8421](https://github.com/han8421) and the dsh-desktop-ball contributors; this project modifies it, see `LICENSE`.
+MIT. The upstream copyright notice reads "the dsh-desktop-ball contributors" (author [han8421](https://github.com/han8421)); this project modifies it, see `LICENSE`.
 
 The whale-tail icon is an original vector drawn for this project; the official DSH whale logo is not part of it.
