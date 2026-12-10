@@ -4,7 +4,7 @@ A small ball on your Windows desktop: click it and you are talking in your curre
 
 It is not a separate chat client — the ball runs the very DSH session you are already using, so model, permissions, reasoning effort, approval cards and balance all come from DSH itself. **Closing the ball does not interrupt a task; only closing DSH makes it disappear.**
 
-This document describes **1.1.0** (the second batch after `1.0.0`: focus timer, approval and question bubbles, screenshots, main-window hand-off, update check).
+This document describes **1.1.1** (approvals answered on the ball with tool, directory and command on the card; 120-second wait; concurrent approvals queue instead of overwriting each other).
 
 ![The ball on the desktop](https://raw.githubusercontent.com/JacobYixi/dsh-whale-ball/main/screenshots/ball.png)
 
@@ -39,17 +39,12 @@ This is a **fork of [han8421/dsh-desktop-ball](https://github.com/han8421/dsh-de
 
 ## Install
 
-**Option 1: the dshmarket plugin market** (once listed)
+Once installed the ball appears when DSH starts, and remembers where you put it.
 
-Install **dshmarket** first (<https://dshmarket.com>) — one command:
+**Option 1: plugin marketplace** (once listed)
+In DSH open Plugins → Discover and search for “鲸尾悬浮球” or `dsh-whale-ball`.
 
-```powershell
-dsh plugin --profile web add dshmarket
-```
-
-Restart `dsh web`, then open **Plugins → Plugin Market** (dsh 0.2.1+; older hosts: Settings → Plugin Market), search for "鲸尾悬浮球" or `dsh-whale-ball` and press Install. The market pulls from npm / GitHub, and most plugins go live after a page refresh.
-
-**Option 2: install the package** (needs Node.js / npm on this machine)
+**Option 2: install the package**
 
 ```powershell
 # inside your DSH profile directory (adjust the path to your setup)
@@ -59,20 +54,13 @@ npm install dsh-whale-ball
 
 Then add `dsh-whale-ball` to the `dsh.profile.bundles` array in that directory’s `package.json` and restart DSH.
 
-**Option 3: from source** (needs git and npm)
+**Option 3: from source**
 
 ```powershell
 git clone https://github.com/JacobYixi/dsh-whale-ball.git
 cd dsh-whale-ball
 # link the local directory into the profile
 ```
-
-**Option 4: hand the sentence to your agent** (easiest when there is no npm or git)
-
-> Install this DSH plugin: https://github.com/JacobYixi/dsh-whale-ball — no npm, no git; unzip into the profile's `node_modules` and register the bundle.
-
-Once installed the ball appears when DSH starts, and remembers where you put it.
-
 
 ## What it feels like
 
@@ -218,6 +206,7 @@ npm uninstall dsh-whale-ball
 Remove `dsh-whale-ball` from `dsh.profile.bundles` and restart DSH. The data directory `%LOCALAPPDATA%\dsh-whale-ball` (position, theme, preferences) is left in place; delete it if you want a clean slate.
 
 ## FAQ
+- **Question cards shown before a host restart are effectively void.** On boot the leftover `question.json` is removed (judged by the `host-boot.json` timestamp, so restarting the ball does not trigger it) — the agent that asked no longer exists, so there is nowhere to deliver an answer and the card would only look clickable. Approvals are unaffected: they are resolved by `callId`.
 
 **No ball after installing?** Check `engines.dsh` (`0.2.1-rc.2 ~ 0.3.0`) and the tail of `%LOCALAPPDATA%\dsh-whale-ball\ball.log`; usually a missing WebView2 runtime.
 
@@ -236,6 +225,11 @@ Remove `dsh-whale-ball` from `dsh.profile.bundles` and restart DSH. The data dir
 - **The pomodoro is fixed at 25 minutes** (the clock lives in the pomodoro plugin; this project does not add 45/60-minute or long-break modes)
 - A question batch with **more than 4 questions** does not pop a ball bubble; it shows only in the panel
 - Session hand-off is one-shot: switching to another conversation inside the ball does not switch the main window
+
+## Known limitations
+
+- Question cards are rendered by DSH itself, and a single question is claimed by exactly one client. If the main window claims it first, the card inside the ball panel is **read-only** — follow its hint and answer in the main window.
+- An already-answered question card may briefly linger in the panel. **Click it to dismiss**; the ball does not auto-clean it.
 
 ## Development
 
