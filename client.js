@@ -5618,7 +5618,7 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
     // User-visible changes only: one line per change, newest version first.
     const CHANGELOG = [
       {
-        version: '1.1.0',
+        version: '1.1.1',
         date: '2026-11-28',
         items: [
           { zh: '「更多」里可以检查更新；有新版时能复制一段升级指令交给 agent', en: 'Check for updates from the More menu; when there is a newer release you can copy an upgrade prompt for your agent' },
