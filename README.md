@@ -4,7 +4,7 @@ Windows 桌面上的一个小球，点一下就在当前 DSH 会话里说话。
 
 它不是一个独立聊天客户端：球里跑的就是你正在用的那个 DSH 会话，模型、权限、推理等级、审批卡片、余额全都沿用 DSH 本身。**关掉球不会中断任务，关掉 DSH 球才会消失。**
 
-当前版本 **1.1.0**。历次改动的细目不再重复在 README 里，面板「⋯ → 更新日志」里按版本列着，发版说明在 GitHub Releases。
+当前版本 **1.1.1**。历次改动的细目不再重复在 README 里，面板「⋯ → 更新日志」里按版本列着，发版说明在 GitHub Releases。
 
 ![桌面上的球](https://raw.githubusercontent.com/JacobYixi/dsh-whale-ball/main/screenshots/ball.png)
 
@@ -18,9 +18,10 @@ Windows 桌面上的一个小球，点一下就在当前 DSH 会话里说话。
 
 ![在小窗里继续那场会话](https://raw.githubusercontent.com/JacobYixi/dsh-whale-ball/main/screenshots/demo.gif)
 
-B 站：[要审批、要回答，都不用切回 DeepSeek Harness 主窗口——一颗超好用的悬浮球让对话浮在桌面](https://b23.tv/A22s9eY)
-
-[<img src="https://raw.githubusercontent.com/JacobYixi/dsh-whale-ball/main/screenshots/cover.png" width="720" alt="视频封面">](https://b23.tv/A22s9eY)
+| | |
+| --- | --- |
+| B 站 | [要审批、要回答，都不用切回DeepSeek Harness主窗口——一颗超好用的悬浮球让对话浮在桌面](https://b23.tv/A22s9eY) |
+| 封面 | `screenshots/cover.png` |
 
 ## 和原版的关系（重要）
 
@@ -38,17 +39,12 @@ B 站：[要审批、要回答，都不用切回 DeepSeek Harness 主窗口—�
 
 ## 安装
 
-**方式一：dshmarket 插件市场**（收录后）
+装好后球会在 DSH 启动时自动出现，位置会记住。
 
-先装上 **dshmarket**（<https://dshmarket.com>），一次就好：
+**方式一：插件市场**（上架后）
+在 DSH 里打开 插件 → 发现，搜索「鲸尾悬浮球」或 `dsh-whale-ball`。
 
-```powershell
-dsh plugin --profile web add dshmarket
-```
-
-重启 `dsh web` 后，打开 **插件 → 插件市场**（dsh 0.2.1+；旧版在 设置 → 插件市场），搜索「鲸尾悬浮球」或 `dsh-whale-ball`，点安装即可。市场会从 npm / GitHub 取包，装完刷新页面大多直接生效。
-
-**方式二：手动装包**（需要本机有 Node.js / npm）
+**方式二：手动装包**
 
 ```powershell
 # 在 DSH 的 profile 目录里装（路径按你的实际 profile 调整）
@@ -58,7 +54,7 @@ npm install dsh-whale-ball
 
 然后在同一个目录的 `package.json` 里，把 `dsh-whale-ball` 加进 `dsh.profile.bundles` 数组，重启 DSH。
 
-**方式三：从源码**（需要 git 与 npm）
+**方式三：从源码**
 
 ```powershell
 git clone https://github.com/JacobYixi/dsh-whale-ball.git
@@ -67,13 +63,6 @@ npm link C:\path\to\dsh-whale-ball      # 或 npm install C:\path\to\dsh-whale-b
 ```
 
 同样要把 `dsh-whale-ball` 加进该目录 `package.json` 的 `dsh.profile.bundles`，重启 DSH。
-
-**方式四：把这句话直接发给 Agent**（本机没有 npm / git 时最省事）
-
-> 装这个 DSH 插件：https://github.com/JacobYixi/dsh-whale-ball —— 没有 npm 也没有 git，直接下 zip 解压到 profile 的 `node_modules` 再登记 bundle 就行。
-
-装好后球会在 DSH 启动时自动出现，位置会记住。
-
 
 ## 用起来是什么样
 
@@ -233,6 +222,9 @@ npm uninstall dsh-whale-ball
 
 ## 已知限制
 
+- 提问卡由 DSH 自己渲染：同一个提问只会被一个客户端「领取」。主窗口先领到时，面板里那张是**只读**的，按卡上的提示去主窗口回答即可。
+- 已答过的提问卡偶尔会短暂残留，**点一下就能关掉**；球端不做自动清理。
+
 - **只在 Windows 上工作**，其他平台装上去会报错
 - **面板不是真透明毛玻璃**：WinForms + WebView2 是 HWND 宿主模式，宿主窗口做不到「透出桌面再模糊」；这里是模拟的磨砂质感
 - **可以和原版 `dsh-desktop-ball` 共存**（包名、插件 id、路由、数据目录、互斥量、全局键都已隔离），但同一时间建议只启用一个：会看到两个球，`Esc` 会被两个面板各收一次
@@ -240,6 +232,7 @@ npm uninstall dsh-whale-ball
 - **番茄钟固定 25 分钟**（计时器在番茄钟插件里，本项目不做 45/60 分钟与长休息）
 - 一次提问**超过 4 个问题**时不弹球气泡，只在面板里显示
 - 会话交接是单向一次的：在球里再切到别的会话，主窗口不会跟着换
+- **宿主重启后，重启前弹出的问答卡一律作废**：重启时会把遗留的 `question.json` 直接清掉（按 `host-boot.json` 的时间戳判断，球重启不触发），球上不再显示可点状态——那张卡对应的提问进程已经不在了，答案无处可交，留着只会「点了没反应」。审批不受影响（按 `callId` 解析 pending）。
 
 ## 从源码跑
 
