@@ -1,6 +1,6 @@
 {
   "name": "dsh-whale-ball",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "鲸尾悬浮球：Windows 桌面悬浮球 + WebView2 聊天窗，带主题皮肤、布纹质感、三档颜色模式与贴边半隐，直接对接当前 DSH 会话。",
   "type": "module",
   "license": "MIT",
