@@ -5,6 +5,15 @@
 
 $ErrorActionPreference = 'Stop'
 
+# crash trap: 把未捕获异常写进 ball-crash.log，便于定位启动/运行期死亡
+trap {
+  try {
+    $crashPath = Join-Path $env:LOCALAPPDATA 'dsh-quick-chat\ball-crash.log'
+    $line = ('{0} {1}' -f (Get-Date -Format o), ($_ | Out-String))
+    [System.IO.File]::AppendAllText($crashPath, $line + "`r`n")
+  } catch { }
+  exit 1
+}
 # PowerShell 5.1 starts DPI-unaware, which makes WPF/WinForms coordinates and
 # Win32 screen rectangles disagree on scaled displays: the ball and the chat
 # window would be blurry and could be positioned off-screen. Opt into
@@ -335,6 +344,7 @@ $script:approvalPath = Join-Path $script:root 'approval.json'
 $script:approvalAnswerPath = Join-Path $script:root 'approval-answer.json'
 $script:approvalWindow = $null
 $script:approvalId = ''
+if (-not $script:approvalShown) { $script:approvalShown = @{} }
 $script:approvalDone = @{}
 $script:questionStamp = ''
 $script:questionSelections = @{}
@@ -1196,6 +1206,14 @@ function Set-ChatGlass {
   }
 }
 
+function Write-PanelState {
+  param([bool]$Open)
+  try {
+    $payload = '{"open":' + $(if ($Open) { 'true' } else { 'false' }) + ',"at":' + [DateTimeOffset]::Now.ToUnixTimeMilliseconds() + '}'
+    [System.IO.File]::WriteAllText((Join-Path $script:root 'panel-state.json'), $payload, (New-Object System.Text.UTF8Encoding($false)))
+  } catch { }
+}
+
 function Show-ChatWindow {
   if (-not $script:chatForm -or $script:chatForm.IsDisposed) { return $false }
   try {
@@ -1211,6 +1229,7 @@ function Show-ChatWindow {
       Write-BallLog 'chat window promoted from warm'
     }
     if (-not $script:chatForm.Visible) { $script:chatForm.Show() }
+    Write-PanelState $true
     $script:chatForm.Activate()
     $afterPin = if ($script:chatPinned) { [DqcBallNative]::HWND_TOPMOST } else { [IntPtr](-2) }
     [void][DqcBallNative]::SetWindowPos(
@@ -1232,6 +1251,7 @@ function Hide-ChatWindow {
     try {
       $script:chatForm.Hide()
       Start-ChatIdleTimer
+      Write-PanelState $false
       Write-BallLog 'chat window hidden'
     } catch {
       Write-BallLog "chat hide failed: $_"
@@ -1404,6 +1424,7 @@ function New-ChatWindow {
       Update-ChatRegion
       $script:chatNavigationStarted = $true
       $script:chatWebView.Source = [Uri]$script:chatUrl
+      Write-PanelState $true
       Write-BallLog "chat window shown"
     } catch {
       Write-BallLog "chat window shown failed: $_"
@@ -1677,7 +1698,7 @@ function Get-BallShotRoot {
   try {
     if ($StatePath) { return (Split-Path -Parent ([string]$StatePath)) }
   } catch { }
-  return (Join-Path $env:LOCALAPPDATA 'dsh-whale-ball')
+  return (Join-Path $env:LOCALAPPDATA 'dsh-quick-chat')
 }
 
 function Start-BallShot {
@@ -2169,6 +2190,33 @@ function Show-BallQuestion([string]$Id, $Questions) {
       }
     })
     $win.Add_Loaded({
+      $script:approvalTopTimer = New-Object System.Windows.Threading.DispatcherTimer
+      $script:approvalTopTimer.Interval = [TimeSpan]::FromMilliseconds(1500)
+      $script:approvalTopTimer.Add_Tick({
+        try {
+          if ($script:approvalWindow -and -not $script:approvalWindow.IsDisposed) {
+            $w = $script:approvalWindow
+            $w.Topmost = $false
+            $w.Topmost = $true
+            $h = (New-Object System.Windows.Interop.WindowInteropHelper($w)).Handle
+            [void][DqcBallNative]::SetWindowPos($h, [DqcBallNative]::HWND_TOPMOST, 0, 0, 0, 0, 0x0053)
+            if (-not $script:approvalTopLogged) {
+              $script:approvalTopLogged = $true
+              Write-BallLog 'approval card raised'
+            }
+          }
+        } catch { Write-BallLog ("approval raise failed: {0}" -f $_) }
+      })
+      $script:approvalTopTimer.Start()
+      $win.Dispatcher.BeginInvoke([Action]{
+        try {
+          if ($script:approvalScroll -and $script:approvalExpand) {
+            if ($script:approvalScroll.ExtentHeight -le 172) {
+              $script:approvalExpand.Visibility = [System.Windows.Visibility]::Collapsed
+            }
+          }
+        } catch { }
+      }) | Out-Null
       $timer = New-Object System.Windows.Threading.DispatcherTimer
       $timer.Interval = [TimeSpan]::FromMinutes(10)
       $timer.Add_Tick({
@@ -2211,31 +2259,223 @@ function Show-BallQuestion([string]$Id, $Questions) {
 }
 
 function Close-BallApproval {
+  if ($script:approvalWindow -and -not $script:approvalWindow.IsDisposed) { Write-BallLog 'approval card closed' }
   $script:approvalId = ''
+  if ($script:approvalTopTimer) {
+    try { $script:approvalTopTimer.Stop() } catch { }
+    $script:approvalTopTimer = $null
+  }
   if ($script:approvalWindow -and -not $script:approvalWindow.IsDisposed) {
     try { $script:approvalWindow.Close() } catch { }
   }
   $script:approvalWindow = $null
 }
 
+function Show-BallNotice([string]$Title, [string]$Detail, [string]$SessionId, [string]$Action) {
+  try {
+    if ($script:noticeWindow -and -not $script:noticeWindow.IsDisposed) { $script:noticeWindow.Close() }
+    $dark = ((Get-ThemeVariant) -eq 'dark')
+    $fg = if ($dark) { '#ECEEF4' } else { '#17171C' }
+    $muted = if ($dark) { '#A6ACB9' } else { '#5A6070' }
+    $card = if ($dark) { '#232329' } else { '#FFFFFF' }
+    $line = if ($dark) { '#3C3C48' } else { '#E4E7EF' }
+    $win = New-Object System.Windows.Window
+    $win.WindowStyle = [System.Windows.WindowStyle]::None
+    $win.AllowsTransparency = $true
+    $win.Background = [System.Windows.Media.Brushes]::Transparent
+    $win.ShowInTaskbar = $false
+    $win.Topmost = $true
+    $win.ResizeMode = [System.Windows.ResizeMode]::NoResize
+    $win.SizeToContent = [System.Windows.SizeToContent]::WidthAndHeight
+    $stack = New-Object System.Windows.Controls.StackPanel
+    $head = New-Object System.Windows.Controls.TextBlock
+    $head.Text = if ($Title) { $Title } else { '有新消息' }
+    $head.FontSize = 13
+    $head.FontWeight = [System.Windows.FontWeights]::SemiBold
+    $head.TextWrapping = [System.Windows.TextWrapping]::Wrap
+    $head.Foreground = ConvertTo-BallBrush $fg
+    [void]$stack.Children.Add($head)
+    $body = New-Object System.Windows.Controls.TextBlock
+    $body.Text = $Detail
+    $body.FontSize = 12
+    $body.Margin = New-Object System.Windows.Thickness(0, 6, 0, 0)
+    $body.TextWrapping = [System.Windows.TextWrapping]::Wrap
+    $body.Foreground = ConvertTo-BallBrush $muted
+    [void]$stack.Children.Add($body)
+    $hint = New-Object System.Windows.Controls.TextBlock
+    $hint.Text = '点一下切过去 · 2 分钟后自动收'
+    $hint.FontSize = 10
+    $hint.Margin = New-Object System.Windows.Thickness(0, 8, 0, 0)
+    $hint.Foreground = ConvertTo-BallBrush $muted
+    [void]$stack.Children.Add($hint)
+    $border = New-Object System.Windows.Controls.Border
+    $border.Background = ConvertTo-BallBrush $card
+    $border.BorderBrush = ConvertTo-BallBrush $line
+    $border.BorderThickness = New-Object System.Windows.Thickness(1)
+    $border.CornerRadius = New-Object System.Windows.CornerRadius(14)
+    $border.Padding = New-Object System.Windows.Thickness(16, 13, 16, 13)
+    $border.Width = 300
+    $border.Margin = New-Object System.Windows.Thickness(12)
+    $closeBtn = New-Object System.Windows.Controls.TextBlock
+    $closeBtn.Text = '×'
+    $closeBtn.FontSize = 15
+    $closeBtn.HorizontalAlignment = 'Right'
+    $closeBtn.VerticalAlignment = 'Top'
+    $closeBtn.Margin = New-Object System.Windows.Thickness(0, -6, -2, 0)
+    $closeBtn.Cursor = [System.Windows.Input.Cursors]::Hand
+    $closeBtn.Foreground = ConvertTo-BallBrush $muted
+    $closeBtn.Add_MouseLeftButtonDown({
+      try {
+        $script:suppressSwitch = $true
+        $script:noticeWindow.Hide()
+        $script:noticeShownAt = $null
+      } catch { }
+    })
+    $grid = New-Object System.Windows.Controls.Grid
+    [void]$grid.Children.Add($stack)
+    [void]$grid.Children.Add($closeBtn)
+    $border.Child = $grid
+    $shadow = New-Object System.Windows.Media.Effects.DropShadowEffect
+    $shadow.BlurRadius = 20
+    $shadow.ShadowDepth = 4
+    $shadow.Opacity = 0.22
+    $shadow.Direction = 270
+    $border.Effect = $shadow
+    $win.Content = $border
+    $win.Add_Loaded({
+      try {
+        $wa = [System.Windows.SystemParameters]::WorkArea
+        $ballPos = $null
+        try {
+          $posPath = Join-Path $script:root 'ball-position.json'
+          if (Test-Path -LiteralPath $posPath) {
+            $ballPos = (Get-Content -LiteralPath $posPath -Raw -Encoding UTF8) | ConvertFrom-Json
+          }
+        } catch { }
+        if ($ballPos) {
+          $bx = [double]$ballPos.x
+          $by = [double]$ballPos.y
+          $bw = if ($ballPos.size) { [double]$ballPos.size } else { 48 }
+          $win.Left = $bx - $win.ActualWidth - 10
+          $win.Top = $by + (($bw - $win.ActualHeight) / 2)
+        } else {
+          $win.Left = $wa.Right - $win.ActualWidth - 20
+          $win.Top = $wa.Bottom - $win.ActualHeight - 96
+        }
+        if ($win.Left -lt $wa.Left + 8) { $win.Left = $wa.Left + 8 }
+        if ($win.Top -lt $wa.Top + 8) { $win.Top = $wa.Top + 8 }
+        if ($win.Top + $win.ActualHeight -gt $wa.Bottom - 8) { $win.Top = $wa.Bottom - $win.ActualHeight - 8 }
+        Write-BallLog ('notice placed at ' + [int]$win.Left + ',' + [int]$win.Top)
+      } catch { }
+    })
+    $script:noticeSessionId = $SessionId
+    $script:noticeAction = $Action
+    $win.Add_MouseLeftButtonDown({
+      if ($script:suppressSwitch) { $script:suppressSwitch = $false; return }
+      try {
+        Write-BallLog ('notice clicked session=' + $script:noticeSessionId)
+        if ($script:noticeSessionId) {
+          $click = ConvertTo-Json @{ sessionId = $script:noticeSessionId } -Compress
+          [System.IO.File]::WriteAllText((Join-Path $script:root 'notify-click.json'), $click, (New-Object System.Text.UTF8Encoding($false)))
+          Write-BallLog 'notice click written notify-click.json'
+        }
+        # 只有宿主判定“面板打开后正好停在该会话”时才开面板；否则仅提示，避免切会话把问答取消
+        $action = [string]$script:noticeAction
+        Write-BallLog ('notice click action=' + $action)
+        if ($action -eq 'open') {
+          try {
+            if (-not $script:chatWindow -or -not $script:chatWindow.IsVisible) {
+              Show-ChatWindow
+              Write-BallLog 'notice click -> opening panel'
+            }
+          } catch { Write-BallLog ('notice click open panel failed: ' + $_) }
+        } else {
+          Write-BallLog 'notice click -> hint only (no panel, would cancel question)'
+        }
+      } catch { Write-BallLog ('notice click failed: ' + $_) }
+      try { $win.Hide() } catch { }
+      $script:noticeShownAt = $null
+    })
+    try {
+      $app = [System.Windows.Application]::Current
+      if ($app) { $app.ShutdownMode = [System.Windows.ShutdownMode]::OnExplicitShutdown }
+    } catch { }
+    $script:noticeWindow = $win
+    $win.Show()
+    $script:noticeShownAt = Get-Date
+    Write-BallLog ('notice shown: ' + $Title)
+  } catch {
+    Write-BallLog ('notice failed: ' + $_)
+  }
+}
+
+function Show-BallApprovalDone([string]$Message) {
+  try {
+    $win = $script:approvalWindow
+    if (-not $win -or $win.IsDisposed) { Close-BallApproval; return }
+    $dark = ((Get-ThemeVariant) -eq 'dark')
+    $fg = if ($dark) { '#ECEEF4' } else { '#17171C' }
+    $muted = if ($dark) { '#9BA1AE' } else { '#6B7079' }
+    $card = if ($dark) { '#232329' } else { '#FFFFFF' }
+    $line = if ($dark) { '#3A3A42' } else { '#E6E4E0' }
+    $stack = New-Object System.Windows.Controls.StackPanel
+    $msg = New-Object System.Windows.Controls.TextBlock
+    $msg.Text = $Message
+    $msg.FontSize = 13
+    $msg.TextWrapping = [System.Windows.TextWrapping]::Wrap
+    $msg.Foreground = ConvertTo-BallBrush $fg
+    [void]$stack.Children.Add($msg)
+    $hint = New-Object System.Windows.Controls.TextBlock
+    $hint.Text = '3 秒后自动消失'
+    $hint.FontSize = 11
+    $hint.Margin = New-Object System.Windows.Thickness(0, 6, 0, 0)
+    $hint.Foreground = ConvertTo-BallBrush $muted
+    [void]$stack.Children.Add($hint)
+    $border = New-Object System.Windows.Controls.Border
+    $border.CornerRadius = New-Object System.Windows.CornerRadius(14)
+    $border.Background = ConvertTo-BallBrush $card
+    $border.BorderBrush = ConvertTo-BallBrush $line
+    $border.BorderThickness = New-Object System.Windows.Thickness(1)
+    $border.Padding = New-Object System.Windows.Thickness(16, 13, 16, 13)
+    $border.Child = $stack
+    $win.Content = $border
+    $timer = New-Object System.Windows.Threading.DispatcherTimer
+    $timer.Interval = [TimeSpan]::FromSeconds(3)
+    $timer.Add_Tick({
+      $timer.Stop()
+      Close-BallApproval
+    })
+    $script:approvalNoticeUntil = (Get-Date).AddSeconds(3.2)
+$timer.Start()
+    Write-BallLog 'approval card -> done notice'
+  } catch {
+    Write-BallLog ("approval done notice failed: {0}" -f $_)
+    Close-BallApproval
+  }
+}
+
 function Send-BallApprovalDecision([string]$Decision) {
+
   if (-not $script:approvalId) { return }
   $script:approvalDone[$script:approvalId] = $true
   try { Remove-Item -LiteralPath $script:approvalPath -Force -ErrorAction SilentlyContinue } catch { }
   try {
     $payload = @{ id = $script:approvalId; decision = $Decision } | ConvertTo-Json -Compress
     [System.IO.File]::WriteAllText($script:approvalAnswerPath, $payload, (New-Object System.Text.UTF8Encoding($false)))
-    Write-BallLog ("approval answer: {0}" -f $Decision)
+    Write-BallLog ("approval answer: {0} id={1}" -f $Decision, $script:approvalId)
   } catch {
     Write-BallLog "approval answer failed: $_"
   }
   try { Remove-Item -LiteralPath $script:approvalPath -Force -ErrorAction SilentlyContinue } catch { }
-  Close-BallApproval
+  $note = if ($Decision -eq 'rejected') { '已拒绝。主窗口那张卡点一下即可清掉。' } else { '已批准。主窗口那张卡点一下即可清掉。' }
+  Show-BallApprovalDone $note
 }
 
-function Show-BallApproval([string]$Id, [string]$Title, [string]$Detail) {
+function Show-BallApproval([string]$Id, [string]$Title, [string]$Detail, [string]$Tool, [string]$Cwd) {
   if ([string]::IsNullOrWhiteSpace($Id)) { return }
   if ($script:approvalDone.ContainsKey($Id)) { return }
+  if ($script:approvalShown.ContainsKey($Id)) { return }
+  $script:approvalShown[$Id] = $true
   if ($script:approvalId -eq $Id -and $script:approvalWindow -and -not $script:approvalWindow.IsDisposed) { return }
   try {
     Close-BallApproval
@@ -2282,13 +2522,71 @@ function Show-BallApproval([string]$Id, [string]$Title, [string]$Detail) {
     $head.TextWrapping = [System.Windows.TextWrapping]::Wrap
     [void]$stack.Children.Add($head)
 
+    $toolText = (@($Tool, $Cwd) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) -join '  ·  '
+    if (-not [string]::IsNullOrWhiteSpace($toolText)) {
+      $meta = New-Object System.Windows.Controls.TextBlock
+      $meta.Text = $toolText
+      $meta.Foreground = ConvertTo-BallBrush $mutedHex
+      $meta.FontSize = 11
+      $meta.Opacity = 0.85
+      $meta.Margin = New-Object System.Windows.Thickness(0, 5, 0, 0)
+      $meta.TextWrapping = [System.Windows.TextWrapping]::Wrap
+      [void]$stack.Children.Add($meta)
+    }
+
     $body = New-Object System.Windows.Controls.TextBlock
-    $body.Text = if ($Detail) { $Detail } else { '这个操作需要你确认。' }
+    $detailText = $Detail
+if (-not $detailText) {
+  $parts = @()
+  if ($Tool) { $parts += ('工具：' + $Tool) }
+  if ($Cwd) { $parts += ('目录：' + $Cwd) }
+  if ($parts.Count -eq 0) { $parts += '这个操作需要你确认。' }
+  $detailText = ($parts -join "`r`n")
+}
+$body.Text = $detailText
     $body.Foreground = ConvertTo-BallBrush $mutedHex
     $body.FontSize = 12
     $body.Margin = New-Object System.Windows.Thickness(0, 6, 0, 0)
     $body.TextWrapping = [System.Windows.TextWrapping]::Wrap
-    [void]$stack.Children.Add($body)
+
+    $scroll = New-Object System.Windows.Controls.ScrollViewer
+    $scroll.MaxHeight = 168
+    $scroll.VerticalScrollBarVisibility = [System.Windows.Controls.ScrollBarVisibility]::Auto
+    $scroll.Margin = New-Object System.Windows.Thickness(0, 6, 0, 0)
+    $scroll.Content = $body
+    [void]$stack.Children.Add($scroll)
+    $script:approvalScroll = $scroll
+
+    $expand = New-Object System.Windows.Controls.Button
+$expand.Content = '展开全文'
+$expand.FontSize = 11
+$expand.Padding = New-Object System.Windows.Thickness(0)
+$expand.Margin = New-Object System.Windows.Thickness(0, 6, 0, 0)
+$expand.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Left
+$expand.Background = [System.Windows.Media.Brushes]::Transparent
+$expand.BorderThickness = New-Object System.Windows.Thickness(0)
+$expand.Foreground = ConvertTo-BallBrush $mutedHex
+$expand.Cursor = [System.Windows.Input.Cursors]::Hand
+$expand.Focusable = $false
+$expand.Add_Click({
+  try {
+    $sc = $script:approvalScroll
+    $ex = $script:approvalExpand
+    if (-not $sc -or -not $ex) { return }
+    if ($sc.MaxHeight -gt 200) {
+      $sc.MaxHeight = 168
+      $ex.Content = '展开全文'
+    } else {
+      $sc.MaxHeight = [Math]::Min(900, [System.Windows.SystemParameters]::WorkArea.Height - 200)
+      $ex.Content = '收起'
+    }
+    Write-BallLog 'approval card toggled'
+  } catch {
+    Write-BallLog ("approval toggle failed: {0}" -f $_)
+  }
+})
+[void]$stack.Children.Add($expand)
+$script:approvalExpand = $expand
 
     $row = New-Object System.Windows.Controls.StackPanel
     $row.Orientation = [System.Windows.Controls.Orientation]::Horizontal
@@ -2342,8 +2640,17 @@ function Show-BallApproval([string]$Id, [string]$Title, [string]$Detail) {
 
     $script:approvalWindow = $win
     $script:approvalId = $Id
+    $win.Add_PreviewMouseDown({
+      param($sender, $args)
+      try {
+        $name = ''
+        if ($args.OriginalSource -and $args.OriginalSource.GetType) { $name = $args.OriginalSource.GetType().Name }
+        Write-BallLog ("approval mouse down: {0}" -f $name)
+      } catch { }
+    })
     $win.Show()
     $win.Activate()
+    try { [void]$win.Focus() } catch { }
     Write-BallLog ("approval bubble: {0}" -f $Id)
   } catch {
     Write-BallLog "approval bubble failed: $_"
@@ -2828,7 +3135,7 @@ function Start-BallBalanceRequest {
 $createdNew = $false
 
 $createdNew = $false
-$mutex = New-Object System.Threading.Mutex($true, 'Local\dsh-whale-ball', [ref]$createdNew)
+$mutex = New-Object System.Threading.Mutex($true, 'Local\dsh-quick-chat-ball', [ref]$createdNew)
 if (-not $createdNew) {
   Write-BallLog 'another ball is already running'
   exit 0
@@ -3224,6 +3531,32 @@ try {
   $script:appearanceTimer.Interval = [TimeSpan]::FromSeconds(1)
   $script:appearanceTimer.Add_Tick({
     try {
+      if ($script:noticeWindow -and -not $script:noticeWindow.IsDisposed -and $script:noticeWindow.IsVisible -and $script:noticeShownAt) {
+        try {
+          if (((Get-Date) - $script:noticeShownAt).TotalSeconds -ge 120) {
+            $script:noticeWindow.Hide()
+            $script:noticeShownAt = $null
+            Write-BallLog 'notice auto-hidden (120s)'
+          }
+        } catch { }
+      }
+      if (Test-Path -LiteralPath (Join-Path $script:root 'notice-close.json')) {
+        Remove-Item -LiteralPath (Join-Path $script:root 'notice-close.json') -Force -ErrorAction SilentlyContinue
+        if ($script:noticeWindow -and -not $script:noticeWindow.IsDisposed) { $script:noticeWindow.Hide() }
+        $script:noticeShownAt = $null
+        Write-BallLog 'notice closed (answered)'
+      }
+
+      if (Test-Path -LiteralPath (Join-Path $script:root 'notify.json')) {
+        try {
+          $noticeRaw = Get-Content -LiteralPath (Join-Path $script:root 'notify.json') -Raw -Encoding UTF8 -ErrorAction Stop
+          Remove-Item -LiteralPath (Join-Path $script:root 'notify.json') -Force -ErrorAction SilentlyContinue
+          $notice = $noticeRaw | ConvertFrom-Json
+          if ($notice) { Show-BallNotice ([string]$notice.title) ([string]$notice.detail) ([string]$notice.sessionId) ([string]$notice.action) }
+        } catch {
+          Write-BallLog ('notify.json handle failed: ' + $_)
+        }
+      }
       if (Test-Path -LiteralPath $script:openRequestPath) {
         Remove-Item -LiteralPath $script:openRequestPath -Force -ErrorAction SilentlyContinue
         Write-BallLog 'open request from host'
@@ -3233,10 +3566,41 @@ try {
         try {
           $ctlRaw = Get-Content -LiteralPath $script:ctlRequestPath -Raw -ErrorAction Stop
           Remove-Item -LiteralPath $script:ctlRequestPath -Force -ErrorAction SilentlyContinue
+          if ($script:pendingSession -and $script:pendingSessionTicks -gt 0) {
+            try {
+              if ($script:chatWebView -and $script:chatWebView.CoreWebView2) {
+                $pendingProbe = "(function(){var t='" + $script:pendingSession + "';if(!window.__dshOpenSession){return 'NO_HOOK'}window.__dshOpenSession(t);return 'started'})()"
+                [void]$script:chatWebView.CoreWebView2.ExecuteScriptAsync($pendingProbe)
+              }
+            } catch {
+              Write-BallLog "pending session re-assert failed: $_"
+            }
+            $script:pendingSessionTicks = $script:pendingSessionTicks - 1
+            if ($script:pendingSessionTicks -le 0) { $script:pendingSession = '' }
+          }
           $ctl = $ctlRaw | ConvertFrom-Json
           $ctlAction = [string]$ctl.action
           Write-BallLog ("ctl request: {0}" -f $ctlAction)
           switch ($ctlAction) {
+            'open-switch' {
+              # 只开面板并切会话，不动主窗口
+              Open-Chat
+              $ctlSession = [string]$ctl.session
+              if ($ctlSession.Length -gt 0) {
+                $safeSession = ($ctlSession -replace '[^A-Za-z0-9_-]', '')
+                if ($safeSession.Length -gt 0) {
+                  $probe = "(function(){var t='" + $safeSession + "';if(!window.__dshOpenSession){return 'NO_HOOK'}window.__dshOpenSession(t);return 'started'})()"
+                  try {
+                    [void]$script:chatWebView.CoreWebView2.ExecuteScriptAsync($probe)
+                  } catch {
+                    Write-BallLog "open-switch session switch failed: $_"
+                  }
+                  $script:pendingSession = $safeSession
+                  $script:pendingSessionTicks = 40
+                  Write-BallLog ("open-switch handed to panel: {0}" -f $safeSession)
+                }
+              }
+            }
             'to-ball' {
               Open-Chat
               Minimize-MainWindow
@@ -3245,14 +3609,13 @@ try {
                 $safeSession = ($ctlSession -replace '[^A-Za-z0-9_-]', '')
                 if ($safeSession.Length -gt 0) {
                   $probe = "(function(){var t='" + $safeSession + "';if(!window.__dshOpenSession){return 'NO_HOOK'}window.__dshOpenSession(t);return 'started'})()"
-                  for ($attempt = 0; $attempt -lt 8; $attempt++) {
-                    try {
-                      [void]$script:chatWebView.CoreWebView2.ExecuteScriptAsync($probe)
-                    } catch {
-                      Write-BallLog "ctl session switch failed: $_"
-                    }
-                    Start-Sleep -Milliseconds 250
+                  try {
+                    [void]$script:chatWebView.CoreWebView2.ExecuteScriptAsync($probe)
+                  } catch {
+                    Write-BallLog "ctl session switch failed: $_"
                   }
+                  $script:pendingSession = $safeSession
+                  $script:pendingSessionTicks = 40
                   Write-BallLog ("ctl session handed to panel: {0}" -f $safeSession)
                 }
               }
@@ -3278,7 +3641,7 @@ try {
             if ($answer -and ([string]$answer.id -eq $script:approvalId)) {
               $script:approvalDone[$script:approvalId] = $true
               try { Remove-Item -LiteralPath $script:approvalPath -Force -ErrorAction SilentlyContinue } catch { }
-              Close-BallApproval
+              if ((Get-Date) -ge $script:approvalNoticeUntil) { Close-BallApproval }
             }
           }
         }
@@ -3286,10 +3649,18 @@ try {
           $reqRaw = [System.IO.File]::ReadAllText($script:approvalPath, [System.Text.Encoding]::UTF8)
           if ($reqRaw) {
             $req = ($reqRaw -replace '^\uFEFF', '') | ConvertFrom-Json
-            if ($req -and $req.id) { Show-BallApproval ([string]$req.id) ([string]$req.title) ([string]$req.detail) }
+            $script:approvalMissingTicks = 0
+            if ($req -and $req.id) { Show-BallApproval ([string]$req.id) ([string]$req.title) ([string]$req.detail) ([string]$req.tool) ([string]$req.cwd) }
           }
-        } elseif ($script:approvalId) {
-          Close-BallApproval
+        } elseif ($script:approvalId -and ((Get-Date) -ge $script:approvalNoticeUntil)) {
+          $script:approvalMissingTicks = [int]$script:approvalMissingTicks + 1
+          if ($script:approvalMissingTicks -ge 3) {
+            Write-BallLog ('approval file missing for ' + $script:approvalMissingTicks + ' ticks, closing')
+            $script:approvalMissingTicks = 0
+            Close-BallApproval
+          }
+        } else {
+          $script:approvalMissingTicks = 0
         }
       } catch {
         Write-BallLog "approval poll failed: $_"
@@ -3311,7 +3682,7 @@ try {
           if ($qRaw) {
             $q = ($qRaw -replace '^\uFEFF', '') | ConvertFrom-Json
             if ($q -and $q.id) {
-              Show-BallQuestion ([string]$q.id) $q.questions
+              Write-BallLog 'question poll: wpf card disabled (panel dock renders it)'
             }
           }
         }
