@@ -1,5 +1,5 @@
 /**
- * Host half of dsh-whale-ball.
+ * Host half of dsh-quick-chat.
  *
  * The quick chat itself is browser-side: it opens a normal DSH Session through
  * the public client Session Controller. This half owns one small desktop
@@ -8,7 +8,7 @@
  *
  * The ball is a local Windows helper (PowerShell + WPF). Clicking it opens an
  * embedded WebView2 window (WinForms + WebView2, no browser chrome) on the
- * regular Web GUI with `#dsh-whale-ball=<nonce>`; if WebView2 is unavailable it
+ * regular Web GUI with `#dsh-quick-chat=<nonce>`; if WebView2 is unavailable it
  * falls back to an Edge/Chrome app window. The client half recognizes that
  * fragment and renders only the quick-chat panel. The token exchange happens on
  * the normal Host origin, so no route or Electron main-process change is needed.
@@ -17,13 +17,13 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { appendFileSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, extname, join, resolve, sep } from 'node:path'
+import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 
 import { parseByteRange, pruneMedia } from './lib/reliability.js'
 
-export const name = 'whale-ball'
+export const name = 'quick-chat'
 
 /** The Host needs the authenticated browser origin and its loopback server. */
 export const inject = ['connection', 'webServer', 'llm', 'sessionController']
@@ -55,7 +55,7 @@ function isDesktopHost(ctx) {
 
 function localRoot() {
   const base = process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local')
-  return join(base, 'dsh-whale-ball')
+  return join(base, 'dsh-quick-chat')
 }
 
 /** Leave a small, token-free trail for the common "the ball did not appear" diagnosis. */
@@ -77,8 +77,26 @@ function writeState(root, value) {
 }
 
 /** Appearance file shared by the WPF ball (writer/reader) and the web client (read-only). */
-const APPEARANCE_ROUTE = '/dsh-whale-ball-appearance'
-const BALANCE_ROUTE = '/dsh-whale-ball-balance'
+const APPEARANCE_ROUTE = '/dsh-quick-chat-appearance'
+const BALANCE_ROUTE = '/dsh-quick-chat-balance'
+const PREFS_ROUTE = '/dsh-quick-chat-prefs'
+const NEW_SESSION_ROUTE = '/dsh-quick-chat-new-session'
+/** 共享 token：浏览器页面必须带 x-dq-token 才能调用外观路由（本机无浏览头部的进程调用豁免）。 */
+const DQ_TOKEN_FILE = join(process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'), 'dsh-quick-chat', 'token.txt')
+function loadDqToken() {
+  try {
+    const saved = readFileSync(DQ_TOKEN_FILE, 'utf8').trim()
+    if (saved.length >= 16) return saved
+  } catch {}
+  const fresh = randomBytes(16).toString('hex')
+  try {
+    mkdirSync(dirname(DQ_TOKEN_FILE), { recursive: true })
+    writeFileSync(DQ_TOKEN_FILE, fresh, 'utf8')
+  } catch {}
+  return fresh
+}
+const DQ_TOKEN = loadDqToken()
+
 const CLIENT_VERSION = '0.19.0-ball2'
 
 function appearanceFilePath(root) {
@@ -442,10 +460,41 @@ function findYoyoWidgetFile() {
   return ''
 }
 
+/**
+ * 统一守卫：跨站一律 403；带浏览器头部的同源请求必须带对 x-dq-token；
+ * 本机进程（无 Origin / sec-fetch-*）豁免。'/token' 自身不校验。
+ */
+function dqRequireToken(req, res) {
+  const origin = String(req.headers.origin || '')
+  const site = String(req.headers['sec-fetch-site'] || '')
+  if (site === 'cross-site' || (origin && !/^https?:\/\/(127\.0\.0\.1|localhost)(:|$)/i.test(origin))) {
+    res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' })
+    res.end('forbidden: cross-site request')
+    return true
+  }
+  const browserish = Boolean(origin || req.headers['sec-fetch-mode'] || site)
+  if (!browserish) return false
+  const pathname = String((req.url || '/').split('?')[0])
+  if (pathname === APPEARANCE_ROUTE + '/token') return false
+  if (String(req.headers['x-dq-token'] || '') !== DQ_TOKEN) {
+    res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' })
+    res.end('forbidden: token required')
+    return true
+  }
+  return false
+}
+
 function createAppearanceHandler(root, ctx) {
   return async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost')
+    // 防跨站：浏览器里的任意网页都能打到这些路由，只放行同源/本机调用
+    if (dqRequireToken(req, res)) return
     const rest = url.pathname.slice(APPEARANCE_ROUTE.length)
+    if (req.method === 'GET' && rest === '/token') {
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+      res.end(JSON.stringify({ token: DQ_TOKEN }))
+      return
+    }
     if (req.method === 'GET' && rest === '/yoyo-widget.js') {
       const file = findYoyoWidgetFile()
       if (!file) {
@@ -753,7 +802,59 @@ function createAppearanceHandler(root, ctx) {
       }
       try {
         rmSync(join(root, 'question-answer.json'), { force: true })
-        writeFileSync(join(root, 'question.json'), JSON.stringify({ id, questions, at: Date.now() }), 'utf8')
+        let gateAsked = ''
+        try {
+          const m = /^live-question-session-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i.exec(String(id))
+          gateAsked = m ? 'session-' + m[1] : ''
+          if (!gateAsked && payload && typeof payload.sessionId === 'string') gateAsked = payload.sessionId
+        } catch { }
+        let gateActive = ''
+        try { gateActive = quickChatActive && quickChatActive.sessionId ? String(quickChatActive.sessionId) : '' } catch { }
+        if (!gateActive) {
+          try { gateActive = String(JSON.parse(readFileSync(join(root, 'active-session.json'), 'utf8').replace(/^\uFEFF/, '')).sessionId || '') } catch { }
+        }
+        let panelOpenState = null
+        try {
+          const ps = JSON.parse(readFileSync(join(root, 'panel-state.json'), 'utf8').replace(/^\uFEFF/, ''))
+          if (ps && typeof ps.open === 'boolean') panelOpenState = ps.open
+        } catch { }
+        logHost('question gate: asked=' + (gateAsked || '(empty)') + ' active=' + (gateActive || '(empty)') + ' panelOpen=' + (panelOpenState === null ? 'unknown' : String(panelOpenState)))
+        // 面板关着但“打开后正好停在这条会话”才允许点通知开面板；
+        // 否则点通知会引导用户切会话，而 DSH 会因此取消等待中的提问。
+        const noticeSafeOpen = !!(gateAsked && gateActive && gateAsked === gateActive)
+        const noticeAction = noticeSafeOpen ? 'open' : 'hint'
+        const noticeTitle = '有新的提问'
+        const noticeDetail = noticeSafeOpen
+          ? '点一下打开面板，停在这条会话里直接答'
+          : '请到主窗口回答（面板切过去会取消）'
+        if (gateAsked && (gateAsked !== gateActive || panelOpenState === false)) {
+          logHost('question notify (' + (noticeSafeOpen ? 'panel closed, same session -> bubble opens panel' : 'panel elsewhere -> bubble is hint only') + ')')
+          try {
+            writeFileSync(join(root, 'notify-request.json'), JSON.stringify({
+              kind: 'question',
+              sessionId: gateAsked,
+              action: noticeAction,
+              title: noticeTitle,
+              detail: noticeDetail,
+              at: Date.now(),
+            }), 'utf8')
+            writeFileSync(join(root, 'notify.json'), JSON.stringify({
+              title: noticeTitle,
+              detail: noticeDetail,
+              sessionId: gateAsked,
+              action: noticeAction,
+              at: Date.now(),
+            }), 'utf8')
+            logHost('question notify: cross-session bubble for ' + gateAsked)
+          } catch (error) {
+            logHost('question notify failed: ' + String(error && error.message ? error.message : error))
+          }
+          res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })
+          res.end(JSON.stringify({ ok: true, skipped: 'cross-session' }))
+          return
+        }
+        // 问答卡统一由面板 dock 渲染；不再写 question.json，避免球上再弹 WPF 卡
+        // writeFileSync(join(root, 'question.json'), JSON.stringify({ id, questions, at: Date.now() }), 'utf8')
         res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
         res.end(JSON.stringify({ ok: true }))
       } catch (error) {
@@ -830,6 +931,11 @@ function createAppearanceHandler(root, ctx) {
         rmSync(join(root, 'question.json'), { force: true })
       } catch {
         /* already gone */
+      }
+      try {
+        writeFileSync(join(root, 'notice-close.json'), '1', 'utf8')
+      } catch {
+        /* ignore */
       }
       res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
       res.end(JSON.stringify({ ok: true }))
@@ -1247,6 +1353,7 @@ function createAppearanceHandler(root, ctx) {
  */
 function createBalanceHandler(ctx, token, root) {
   return async (req, res) => {
+    if (dqRequireToken(req, res)) return
     const url = new URL(req.url ?? '/', 'http://localhost')
     if (url.pathname !== BALANCE_ROUTE) {
       res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
@@ -1330,7 +1437,7 @@ function startDesktopBall(ctx, balanceToken) {
   const url = new URL(ctx.connection.authenticatedUrl(base))
   url.searchParams.set('dsh-ball-v', CLIENT_VERSION)
   const nonce = randomBytes(4).toString('hex')
-  url.hash = `dsh-whale-ball=${nonce}`
+  url.hash = `dsh-quick-chat=${nonce}`
 
   const state = {
     version: 1,
@@ -1401,13 +1508,564 @@ function startDesktopBall(ctx, balanceToken) {
 }
 
 /**
+ * 在指定工作区里新建会话。面板里的 ctx.sessions.create 不认 workspaceId，
+ * 真正带工作区的是宿主 sessionController.create({ workspaceId | cwd })。
+ */
+function createNewSessionHandler(ctx) {
+  return async (req, res) => {
+    if (dqRequireToken(req, res)) return
+    const send = (code, value) => {
+      res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+      res.end(JSON.stringify(value))
+    }
+    if (req.method !== 'POST') {
+      send(405, { ok: false, reason: 'method not allowed' })
+      return
+    }
+    try {
+      const body = await readRequestBody(req, 64 * 1024)
+      const request = JSON.parse(body && body.length ? body : '{}')
+      const payload = {}
+      if (typeof request.workspaceId === 'string' && request.workspaceId) payload.workspaceId = request.workspaceId
+      else if (typeof request.cwd === 'string' && request.cwd) payload.cwd = request.cwd
+      const controller = ctx.sessionController
+      if (!controller || typeof controller.create !== 'function') {
+        send(503, { ok: false, reason: 'sessionController.create unavailable' })
+        return
+      }
+      const value = await controller.create(payload)
+      const created = value && (value.sessionId || value.session || value.id)
+      if (!created) {
+        const seen = (() => {
+          try {
+            return JSON.stringify(value ?? null)
+          } catch {
+            return String(value)
+          }
+        })()
+        send(500, { ok: false, reason: 'no sessionId in result', raw: String(seen).slice(0, 200) })
+        return
+      }
+      send(200, { ok: true, sessionId: created })
+    } catch (error) {
+      send(500, { ok: false, reason: error instanceof Error ? error.message : String(error) })
+    }
+  }
+}
+
+/**
+ * 面板偏好落在宿主侧文件：面板 origin 是 http://127.0.0.1:<随机端口>，
+ * 重启后 localStorage 就是另一个存储域，偏好会整体丢失。
+ */
+function createPrefsHandler(root) {
+  const file = join(root, 'panel-prefs.json')
+  const tmp = join(root, 'panel-prefs.json.tmp')
+  return async (req, res) => {
+    if (dqRequireToken(req, res)) return
+    const send = (code, value) => {
+      res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+      res.end(JSON.stringify(value))
+    }
+    if (req.method === 'GET') {
+      try {
+        const data = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, '')) : {}
+        send(200, data && typeof data === 'object' ? data : {})
+      } catch (error) {
+        send(500, { ok: false, reason: error instanceof Error ? error.message : String(error) })
+      }
+      return
+    }
+    if (req.method !== 'POST') {
+      send(405, { ok: false, reason: 'method not allowed' })
+      return
+    }
+    try {
+      const body = await readRequestBody(req, 256 * 1024)
+      const parsed = JSON.parse(body && body.length ? body : '{}')
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('body must be an object')
+      let existing = {}
+      try {
+        existing = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, '')) : {}
+      } catch {
+        existing = {}
+      }
+      const merged = { ...(existing && typeof existing === 'object' ? existing : {}) }
+      for (const [key, value] of Object.entries(parsed)) {
+        if (key === 'updatedAt') continue
+        const empty = value === '' || value === null || value === undefined
+        const hadValue = !(merged[key] === '' || merged[key] === null || merged[key] === undefined)
+        if (empty && hadValue) continue
+        merged[key] = value
+      }
+      merged.updatedAt = Date.now()
+      writeFileSync(tmp, JSON.stringify(merged, null, 2), 'utf8')
+      renameSync(tmp, file)
+      send(200, { ok: true })
+    } catch (error) {
+      send(400, { ok: false, reason: error instanceof Error ? error.message : String(error) })
+    }
+  }
+}
+
+/**
  * Register the Windows desktop ball. Other platforms keep the renderer-only
  * bubble from the client half.
  */
 export function apply(ctx) {
+  const quickChatActive = { sessionId: '', panelOpen: false, pendingSwitch: '' }
+
+  // 宿主侧订阅提问事件：面板关着时也发通知（否则只有面板开着才会触发）
+  try {
+    const onAsk = (payload) => {
+      try {
+        const sid = (payload && payload.session && payload.session.id) || (payload && payload.sessionId) || ''
+        if (sid) notifyQuestionWhenPanelClosed(String(sid))
+      } catch (error) {
+        logHost('question hook handler failed: ' + String(error && error.message ? error.message : error))
+      }
+    }
+    if (typeof ctx.on === 'function') {
+      ctx.on('user-questions/request', onAsk)
+      logHost('question hook: ctx.on(user-questions/request)')
+    }
+    const uq = typeof ctx.get === 'function' ? ctx.get('userQuestions') : null
+    if (uq && typeof uq.on === 'function') {
+      uq.on('request', onAsk)
+      logHost('question hook: userQuestions.on(request)')
+    }
+  } catch (error) {
+    logHost('question hook failed: ' + String(error && error.message ? error.message : error))
+  }
+
+// 面板关着时不会有客户端 POST /question-notify，由宿主直接补一条气泡通知。
+function notifyQuestionWhenPanelClosed(sessionId) {
+  try {
+    let activeSid = ''
+    let panelOpen = false
+    try { activeSid = quickChatActive && quickChatActive.sessionId ? String(quickChatActive.sessionId) : '' ; panelOpen = !!(quickChatActive && quickChatActive.panelOpen) } catch { }
+    if (!activeSid || !panelOpen) {
+      try {
+        const st = JSON.parse(readFileSync(join(root, 'active-session.json'), 'utf8').replace(/^\uFEFF/, ''))
+        if (!activeSid) activeSid = String(st.sessionId || '')
+        panelOpen = panelOpen || !!st.panelOpen
+      } catch { }
+    }
+    // 面板开着且就是这个会话：面板里直接出卡，不用气泡
+    if (panelOpen && activeSid && String(sessionId) === activeSid) return
+    writeFileSync(join(root, 'notify-request.json'), JSON.stringify({
+      kind: 'question',
+      sessionId: String(sessionId),
+      title: noticeTitle,
+      detail: noticeDetail,
+      at: Date.now(),
+    }), 'utf8')
+    writeFileSync(join(root, 'notify.json'), JSON.stringify({
+      title: noticeTitle,
+      detail: noticeDetail,
+      sessionId: String(sessionId),
+      at: Date.now(),
+    }), 'utf8')
+    logHost('question notify (panel ' + (panelOpen ? 'open, other session' : 'closed') + ') for ' + String(sessionId))
+  } catch (error) {
+    logHost('question notify failed: ' + String(error && error.message ? error.message : error))
+  }
+}
+  try {
+    setInterval(() => {
+      try {
+        const raw = readFileSync(join(root, 'notify-click.json'), 'utf8')
+        const parsed = JSON.parse(raw.replace(/^\uFEFF/, ''))
+        if (parsed && typeof parsed.sessionId === 'string' && parsed.sessionId) {
+          // 不再把面板切到那条会话：DSH 里切会话会 abort 正在等待的提问（ASK_CANCELLED），
+          // 用户看到的就是“点了通知 → 提问被取消”。通知只负责提示，回答请在主窗口完成。
+          rmSync(join(root, 'notify-click.json'), { force: true })
+          logHost('notify click -> hint only (no session switch): ' + parsed.sessionId)
+        }
+      } catch (error) { /* no click yet */ }
+    }, 2000)
+  } catch (error) { /* ignore */ }
+
+  try {
+    const probeNames = ['client', 'acp', 'connection', 'sessionController', 'agents', 'agent']
+    for (const name of probeNames) {
+      try {
+        const svc = ctx.get(name)
+        if (!svc) { logHost('probe: ' + name + ' = null'); continue }
+        let keys = ''
+        try { keys = Object.keys(svc).slice(0, 24).join(',') } catch (e) { keys = '(keys denied)' }
+        let proto = ''
+        try { proto = Object.getOwnPropertyNames(Object.getPrototypeOf(svc) || {}).slice(0, 24).join(',') } catch (e) { proto = '(proto denied)' }
+        logHost('probe: ' + name + ' keys=[' + keys + '] proto=[' + proto + ']')
+      } catch (error) {
+        logHost('probe: ' + name + ' get failed: ' + String(error && error.message ? error.message : error))
+      }
+    }
+  } catch (error) {
+    logHost('probe: outer failed: ' + String(error && error.message ? error.message : error))
+  }
+
   // Appearance API is useful on every platform (the browser overlay can use a
   // custom chat background even when the WPF ball is unavailable).
   const root = localRoot()
+  // 跨窗口审批：先把请求转给球，球上答不了就回落到网页卡片。
+  if (isWindows && isDesktopHost(ctx)) {
+    const approvalPath = join(root, 'approval.json')
+    const approvalAnswerPath = join(root, 'approval-answer.json')
+    const attached = new Set()
+    const waitBallApproval = async (id, signal, timeoutMs) => {
+      const deadline = Date.now() + timeoutMs
+      while (Date.now() < deadline) {
+        if (signal && signal.aborted) return ''
+        try {
+          const raw = readFileSync(approvalAnswerPath, 'utf8')
+          const parsed = JSON.parse(raw.replace(/^\uFEFF/, ''))
+          if (parsed && parsed.id === id && typeof parsed.decision === 'string') {
+            try { rmSync(approvalAnswerPath, { force: true }) } catch { /* already gone */ }
+            return parsed.decision
+          }
+        } catch { /* not answered yet */ }
+        await new Promise((resolve) => setTimeout(resolve, 250))
+      }
+      return ''
+    }
+    const attachAgent = (agent) => {
+      try {
+        const key = agent && (agent.id || (agent.session && agent.session.id))
+        const agentCtx = agent && agent.ctx
+        if (!key || !agentCtx || typeof agentCtx.on !== 'function' || attached.has(key)) return
+        attached.add(key)
+        // 旧桥停用：交由服务层包装统一处理，避免两个消费者抢 approval-answer.json
+        if (true) return
+        agentCtx.on('approval/request', async (request, next) => {
+          const reason = String(request.displayReason || request.reason || '')
+          try {
+            logHost('approval request keys: ' + Object.keys(request || {}).join(','))
+            if (request && request.wait) logHost('approval wait keys: ' + Object.keys(request.wait || {}).join(','))
+            const seen = new WeakSet()
+            const dump = JSON.stringify(request, (key, value) => {
+              if (typeof value === 'function') return '[fn]'
+              if (value && typeof value === 'object') {
+                if (seen.has(value)) return '[cycle]'
+                seen.add(value)
+              }
+              return value
+            })
+            logHost('approval request json: ' + String(dump).slice(0, 900))
+          } catch (error) {
+            logHost('approval request dump failed: ' + String(error && error.message ? error.message : error))
+          }
+          const id = String(request.callId || ('approval-' + Date.now()))
+          try {
+            const sid = String((session && (session.id || session.sessionId)) || '')
+            const isActive = Boolean(sid && quickChatActive.sessionId && sid === quickChatActive.sessionId)
+            if (false && sid && !isActive) { // 审批已直接弹卡，不再重复通知
+              const notice = {
+                kind: 'approval',
+                sessionId: sid,
+                title: '另一个对话在等审批',
+                detail: textOf(request.displayReason) || textOf(request.reason) || String(request.toolName || ''),
+                at: Date.now(),
+              }
+              writeFileSync(join(root, 'notify-request.json'), JSON.stringify(notice), 'utf8')
+              try {
+                const notifyScript = fileURLToPath(new URL('./native/notify.ps1', import.meta.url))
+                if (existsSync(notifyScript)) {
+                  const child = spawn('powershell.exe', ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', notifyScript], {
+                    detached: true,
+                    stdio: 'ignore',
+                    windowsHide: true,
+                  })
+                  child.unref()
+                }
+              } catch (error) {
+                logHost('notify spawn failed: ' + String(error && error.message ? error.message : error))
+              }
+              logHost('approval cross-session notify ' + sid + ' ' + id)
+              return startUiDecide()
+            }
+          } catch (error) {
+            logHost('approval cross-session check failed: ' + String(error && error.message ? error.message : error))
+          }
+          try {
+            writeFileSync(approvalPath, JSON.stringify({ id, title: reason || ('工具 ' + String(request.toolName || '') + ' 请求越权执行'), detail: String(request.reason || ''), at: Date.now() }), 'utf8')
+          } catch (error) {
+            logHost(`approval forward failed: ${error instanceof Error ? error.message : String(error)}`)
+            return next()
+          }
+          logHost(`approval forwarded ${id}`)
+          const decision = await waitBallApproval(id, request.signal, 120000)
+          try { rmSync(approvalPath, { force: true }) } catch { /* already gone */ }
+          if (decision === 'allowed-once' || decision === 'rejected') {
+            logHost(`approval answered by ball ${id} ${decision}`)
+            return decision
+          }
+          logHost(`approval fell back to UI ${id}`)
+          return next()
+        })
+        logHost('approval bridge attached ' + String(key))
+      } catch (error) {
+        logHost(`approval bridge attach failed: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+    try {
+      // per-agent 监听已停用：服务层包装是唯一权威通道，避免旧结构覆盖 approval.json
+      void attachAgent
+    } catch (error) {
+      logHost(`approval bridge unavailable: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  // 问答桥接：提问发生时告诉球面板「该切到哪个会话」，由客户端切过去并弹提示。
+  if (isWindows && isDesktopHost(ctx)) {
+    try {
+      ctx.inject(['userQuestions'], (scope) => {
+        const service = scope.userQuestions
+        if (!service || typeof service.ask !== 'function' || service.__ballQuestionBridged) return
+        const originalAsk = service.ask.bind(service)
+        const agentByCall = new Map()
+        const agentBySession = new Map()
+        const switchPath = join(root, 'question-switch.json')
+        service.ask = async (request) => {
+          try {
+            const askSessionId = request && request.agent && request.agent.session && request.agent.session.id
+            if (askSessionId) agentBySession.set(String(askSessionId), request.agent)
+            const askCallId = request && request.wait && request.wait.callId
+            if (askCallId) agentByCall.set(String(askCallId), request.agent)
+            const sessionId = request && request.agent && request.agent.session && request.agent.session.id
+            if (sessionId) {
+              // 不再写 question-switch.json：切会话会取消正在等待的提问（ASK_CANCELLED）。
+              logHost('question for session ' + String(sessionId) + ' (no auto switch)')
+              notifyQuestionWhenPanelClosed(String(sessionId))
+            }
+          } catch (error) {
+            logHost('question switch write failed: ' + String(error && error.message ? error.message : error))
+          }
+          return await originalAsk(request)
+        }
+        service.__ballQuestionBridged = true
+        const answerPath = join(root, 'question-answer.json')
+        const answerTimer = setInterval(() => {
+          try {
+            if (!existsSync(answerPath)) return
+            const raw = readFileSync(answerPath, 'utf8').replace(/^\uFEFF/, '')
+            if (!raw) return
+            const payload = JSON.parse(raw)
+            const callId = payload && typeof payload.id === 'string' ? payload.id : ''
+            if (!callId) return
+            if (payload.defer === true) return
+            let agent = agentByCall.get(callId)
+            if (!agent) {
+              // callId 形如 live-question-session-<uuid>-<questionId>，uuid 自身带连字符，
+              // 所以先剥固定前缀，再砍掉最后一段 questionId。
+              let sid = ''
+              if (callId.startsWith('live-question-')) {
+                const rest = callId.slice('live-question-'.length)
+                const cut = rest.lastIndexOf('-')
+                sid = cut > 0 ? rest.slice(0, cut) : rest
+                if (sid.startsWith('session-')) sid = sid.slice('session-'.length)
+              }
+              const candidates = sid ? [sid, 'session-' + sid] : []
+              for (const key of candidates) {
+                if (agentBySession.has(key)) { agent = agentBySession.get(key); break }
+              }
+              if (agent) {
+                logHost('ball answer: resolved agent by session ' + sid)
+              } else if (agentBySession.size === 1) {
+                agent = [...agentBySession.values()][0]
+                logHost('ball answer: resolved agent by single-session fallback')
+              }
+            }
+            if (!agent) {
+              logHost('ball answer: no agent for ' + callId)
+              return
+            }
+            const list = []
+            const answers = payload.answers && typeof payload.answers === 'object' ? payload.answers : {}
+            for (const [qid, value] of Object.entries(answers)) {
+              if (!value || typeof value !== 'object') continue
+              const item = { id: String(qid) }
+              if (Array.isArray(value.selected)) item.selected = value.selected.map(String)
+              if (typeof value.custom === 'string' && value.custom.trim()) item.custom = value.custom.trim()
+              list.push(item)
+            }
+            if (list.length === 0) return
+            service.answer(agent, callId, { answers: list })
+            rmSync(answerPath, { force: true })
+            agentByCall.delete(callId)
+            logHost('ball answer applied ' + callId + ' (' + String(list.length) + ' questions)')
+          } catch (error) {
+            logHost('ball answer failed: ' + String(error && error.message ? error.message : error))
+          }
+        }, 1000)
+        ctx.effect(() => () => clearInterval(answerTimer), 'quick-chat: ball answer poll')
+        logHost('question bridge attached (service wrap)')
+      })
+    } catch (error) {
+      logHost('question bridge unavailable: ' + String(error && error.message ? error.message : error))
+    }
+  }
+
+  // 审批桥接（服务层包装）：直接拦 approval.decide()，不依赖 scoped waterfall。
+  if (isWindows && isDesktopHost(ctx)) {
+    try {
+      ctx.inject(['approval'], (scope) => {
+        const service = scope.approval
+        if (!service || typeof service.decide !== 'function' || service.__ballBridged) return
+        const originalDecide = service.decide.bind(service)
+        let ballQueue = Promise.resolve()
+        const enqueueBall = (fn) => {
+          const run = ballQueue.then(fn, fn)
+          ballQueue = run.then(() => {}, () => {})
+          return run
+        }
+        const approvalDetail = (request, session) => {
+          const input = request.input || request.args || {}
+          const pick = (value) => (typeof value === 'string' && value ? value : '')
+          const command =
+            pick(input.command) ||
+            pick(input.cmd) ||
+            pick(input.path) ||
+            pick(input.file_path) ||
+            (input.file && pick(input.file.path)) ||
+            pick(input.query) ||
+            ''
+          return {
+            tool: String(request.toolName || request.tool || ''),
+            detail: command,
+            cwd: String(request.cwd || (session && session.cwd) || ''),
+            reason: String(request.reason || ''),
+          }
+        }
+        const textOf = (value) => {
+          if (!value) return ''
+          if (typeof value === 'string') return value.trim() ? value : ''
+          if (typeof value === 'object') {
+            for (const key of ['text', 'title', 'message', 'summary', 'label', 'reason', 'detail']) {
+              const item = value[key]
+              if (typeof item === 'string' && item.trim()) return item
+            }
+          }
+          return ''
+        }
+        service.decide = async (request, session) => {
+          // 球先跑：inner decide 延迟发起，避免 DSH 内部「无应答者即 fail-closed」
+          // 把主窗口的合成 rejected 抢先结算，导致球上的批准永远输掉竞速。
+          let originalDecidePromise
+          let uiStarted = false
+          const startUiDecide = () => {
+            if (!uiStarted) {
+              uiStarted = true
+              originalDecidePromise = originalDecide(request, session)
+            }
+            return originalDecidePromise
+          }
+          // 只有"真的会弹给用户"的请求才转发到球；自动通过/自动拒绝的不要弹卡
+          let ballShouldAsk = true
+          try {
+            const policy = service.effectivePolicy(session)
+            ballShouldAsk = policy === 'ask'
+            if (!ballShouldAsk) logHost('approval skipped (policy=' + String(policy) + ') ' + String(request.callId || ''))
+          } catch (error) {
+            logHost('approval policy unknown, forwarding anyway: ' + String(error && error.message ? error.message : error))
+          }
+          if (!ballShouldAsk) return originalDecidePromise
+
+          try {
+            logHost('approval request keys: ' + Object.keys(request || {}).join(','))
+            if (request && request.wait) logHost('approval wait keys: ' + Object.keys(request.wait || {}).join(','))
+            const seen = new WeakSet()
+            const dump = JSON.stringify(request, (key, value) => {
+              if (typeof value === 'function') return '[fn]'
+              if (value && typeof value === 'object') { if (seen.has(value)) return '[cycle]'; seen.add(value) }
+              return value
+            })
+            logHost('approval request json: ' + String(dump).slice(0, 900))
+          } catch (error) {
+            logHost('approval request dump failed: ' + String(error && error.message ? error.message : error))
+          }
+          const id = String(request.callId || ('approval-' + Date.now()))
+          const ballPromise = enqueueBall(async () => {
+            try {
+              (() => {
+                const extra = approvalDetail(request, session)
+                try { logHost('approval input keys: ' + Object.keys(request.input || request.args || {}).join(',')) } catch { }
+                const title = extra.tool ? '允许执行 ' + extra.tool + ' ？' : '需要你确认一次操作'
+                const reasonText = textOf(request.displayReason) || textOf(request.reason) || ''
+                const detailLines = []
+                if (reasonText) detailLines.push('原因：' + reasonText.slice(0, 90))
+                if (extra.detail) detailLines.push('命令：' + extra.detail)
+                if (extra.cwd) detailLines.push('目录：' + extra.cwd)
+                if (!detailLines.length) detailLines.push('这个操作需要你确认。')
+                return writeFileSync(join(root, 'approval.json'), JSON.stringify({ id, title, detail: detailLines.join('\n'), cwd: extra.cwd, tool: extra.tool, at: Date.now() }), 'utf8')
+              })()
+            } catch (error) {
+              logHost(`approval forward failed: ${error instanceof Error ? error.message : String(error)}`)
+              return ''
+            }
+            logHost(`approval forwarded ${id}`)
+            const deadline = Date.now() + 120000
+            let decision = ''
+            while (Date.now() < deadline) {
+              if (request.signal && request.signal.aborted) break
+              try {
+                const raw = readFileSync(join(root, 'approval-answer.json'), 'utf8')
+                const parsed = JSON.parse(raw.replace(/^\uFEFF/, ''))
+                if (parsed && parsed.id === id && typeof parsed.decision === 'string') {
+                  decision = parsed.decision
+                  try { rmSync(join(root, 'approval-answer.json'), { force: true }) } catch { /* gone */ }
+                  break
+                }
+              } catch { /* not yet */ }
+              await new Promise((resolve) => setTimeout(resolve, 250))
+            }
+            try { rmSync(join(root, 'approval.json'), { force: true }) } catch { /* gone */ }
+            return decision
+          })
+          // 球优先：主窗口那张卡的生命周期绑在 inner decide 自己的 promise 上，
+          // 球上答了也没法从外部把它关掉（会出现"主界面卡还在、对话一直等待"）。
+          // 所以球能答就只出球卡；球 120 秒没答、或球不可用，才让主窗口出卡。
+          const ballDeadline = new Promise((resolve) => { setTimeout(() => resolve({ from: 'timeout', value: '' }), 120000) })
+          const outcome = await Promise.race([
+            ballPromise.then((value) => ({ from: 'ball', value })),
+            ballDeadline
+          ])
+          if (outcome.from === 'timeout' || (outcome.from === 'ball' && outcome.value === '')) {
+            logHost('approval ball unavailable, falling back to ui ' + id)
+            return startUiDecide().then((value) => value)
+          }
+          if (outcome.value === 'allowed-once' || outcome.value === 'rejected') {
+            if (outcome.from === 'ui') {
+              try {
+                const ballFile = join(root, 'approval-answer.json')
+                if (existsSync(ballFile)) {
+                  const raw = readFileSync(ballFile, 'utf8')
+                  logHost('approval lost race but ball file exists: ' + raw.slice(0, 120))
+                }
+              } catch { /* noop */ }
+            }
+            logHost(`approval answered by ${outcome.from} ${id} ${outcome.value}`)
+            if (outcome.from === 'ui') {
+              // 主窗口先答：立刻把球上的卡收掉，避免留下"点了也没人理"的僵尸卡
+              try {
+                rmSync(join(root, 'approval.json'), { force: true })
+                logHost('approval dismissed from ball (ui won) ' + id)
+              } catch { /* gone */ }
+            }
+            if (outcome.from === 'ball' && originalDecidePromise) {
+              void originalDecidePromise.catch(() => {})
+            }
+            return outcome.value
+          }
+          logHost(`approval fallback ${id}`)
+          return ballPromise.then((value) => (value === '' ? originalDecidePromise : value))
+        }
+        service.__ballBridged = true
+        logHost('approval bridge attached (service wrap)')
+      })
+    } catch (error) {
+      logHost(`approval bridge unavailable: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
   try {
     ctx.effect(
       () =>
@@ -1420,6 +2078,97 @@ export function apply(ctx) {
     )
   } catch (error) {
     logHost(`appearance route unavailable: ${error instanceof Error ? error.stack || error.message : String(error)}`)
+  }
+
+  try {
+    ctx.effect(
+      () =>
+        ctx.webServer.register({
+          kind: 'prefix',
+          path: '/dsh-quick-chat-question-switch',
+          handler: async (req, res) => {
+            if (dqRequireToken(req, res)) return
+            try {
+              const raw = readFileSync(join(root, 'question-switch.json'), 'utf8')
+              res.statusCode = 200
+              res.setHeader('content-type', 'application/json; charset=utf-8')
+              res.setHeader('cache-control', 'no-store')
+              res.end(raw)
+            } catch {
+              res.statusCode = 204
+              res.end()
+            }
+          },
+        }),
+      'quick-chat: question switch route',
+    )
+  } catch (error) {
+    logHost('question switch route unavailable: ' + String(error && error.message ? error.message : error))
+  }
+
+  try {
+    ctx.effect(
+      () =>
+        ctx.webServer.register({
+          kind: 'prefix',
+          path: '/dsh-quick-chat-active',
+          handler: async (req, res) => {
+            if (dqRequireToken(req, res)) return
+            try {
+              if ((req.method || 'GET').toUpperCase() === 'POST') {
+                const chunks = []
+                for await (const chunk of req) chunks.push(chunk)
+                const raw = Buffer.concat(chunks).toString('utf8')
+                const body = raw ? JSON.parse(raw) : {}
+                if (typeof body.sessionId === 'string') quickChatActive.sessionId = body.sessionId
+                if (quickChatActive.pendingSwitch && quickChatActive.pendingSwitch === quickChatActive.sessionId) quickChatActive.pendingSwitch = ''
+                if (typeof body.panelOpen === 'boolean') quickChatActive.panelOpen = body.panelOpen
+        try { writeFileSync(join(root, 'active-session.json'), JSON.stringify({ sessionId: quickChatActive.sessionId, panelOpen: quickChatActive.panelOpen }), 'utf8') } catch { }
+                logHost('active: session=' + quickChatActive.sessionId + ' open=' + quickChatActive.panelOpen)
+              }
+              res.statusCode = 200
+              res.setHeader('content-type', 'application/json; charset=utf-8')
+              res.setHeader('cache-control', 'no-store')
+              res.end(JSON.stringify({ pendingSwitch: quickChatActive.pendingSwitch }))
+            } catch (error) {
+              res.statusCode = 200
+              res.setHeader('content-type', 'application/json; charset=utf-8')
+              res.end(JSON.stringify({ pendingSwitch: '' }))
+            }
+          },
+        }),
+      'quick-chat: active session route',
+    )
+  } catch (error) {
+    logHost('active route unavailable: ' + String(error && error.message ? error.message : error))
+  }
+
+  try {
+    ctx.effect(
+      () =>
+        ctx.webServer.register({
+          kind: 'prefix',
+          path: PREFS_ROUTE,
+          handler: createPrefsHandler(root),
+        }),
+      'quick-chat: prefs route',
+    )
+  } catch (error) {
+    logHost(`prefs route unavailable: ${error instanceof Error ? error.message : String(error)}`)
+  }
+
+  try {
+    ctx.effect(
+      () =>
+        ctx.webServer.register({
+          kind: 'prefix',
+          path: NEW_SESSION_ROUTE,
+          handler: createNewSessionHandler(ctx),
+        }),
+      'quick-chat: new session route',
+    )
+  } catch (error) {
+    logHost(`new-session route unavailable: ${error instanceof Error ? error.message : String(error)}`)
   }
 
   if (!isWindows) return
