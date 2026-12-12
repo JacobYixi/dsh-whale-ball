@@ -97,6 +97,29 @@ function loadDqToken() {
 }
 const DQ_TOKEN = loadDqToken()
 
+// DSH 宿主准入层：Host/Origin 栅栏 + 浏览器会话鉴权（0.2.0-rc.2+）
+let dqConnectionGetter = null
+
+function dqAdmission(req) {
+  try {
+    const connection = dqConnectionGetter ? dqConnectionGetter() : null
+    const gate = connection && connection.requestRejection
+    if (typeof gate === 'function') return gate.call(connection, { headers: (req && req.headers) || {} })
+  } catch (error) {
+    // 宿主接口缺失或异常时保持旧行为，交给下面的同源/令牌判断兜底
+    void error
+  }
+  return undefined
+}
+
+function dqRejectByHost(req, res) {
+  const rejection = dqAdmission(req)
+  if (!rejection) return false
+  res.writeHead(rejection, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
+  res.end(rejection === 401 ? 'unauthorized: dsh session required' : 'forbidden: host check failed')
+  return true
+}
+
 const CLIENT_VERSION = '0.19.0-ball2'
 
 function appearanceFilePath(root) {
@@ -465,6 +488,7 @@ function findYoyoWidgetFile() {
  * 本机进程（无 Origin / sec-fetch-*）豁免。'/token' 自身不校验。
  */
 function dqRequireToken(req, res) {
+  if (dqRejectByHost(req, res)) return true
   const origin = String(req.headers.origin || '')
   const site = String(req.headers['sec-fetch-site'] || '')
   if (site === 'cross-site' || (origin && !/^https?:\/\/(127\.0\.0\.1|localhost)(:|$)/i.test(origin))) {
@@ -1612,6 +1636,7 @@ function createPrefsHandler(root) {
  * bubble from the client half.
  */
 export function apply(ctx) {
+  dqConnectionGetter = () => ctx.get('connection')
   const quickChatActive = { sessionId: '', panelOpen: false, pendingSwitch: '' }
 
   // 宿主侧订阅提问事件：面板关着时也发通知（否则只有面板开着才会触发）
@@ -1968,7 +1993,7 @@ function notifyQuestionWhenPanelClosed(sessionId) {
           } catch (error) {
             logHost('approval policy unknown, forwarding anyway: ' + String(error && error.message ? error.message : error))
           }
-          if (!ballShouldAsk) return originalDecidePromise
+          if (!ballShouldAsk) return originalDecide(request, session)
 
           try {
             logHost('approval request keys: ' + Object.keys(request || {}).join(','))
@@ -2024,14 +2049,20 @@ function notifyQuestionWhenPanelClosed(sessionId) {
           // 球优先：主窗口那张卡的生命周期绑在 inner decide 自己的 promise 上，
           // 球上答了也没法从外部把它关掉（会出现"主界面卡还在、对话一直等待"）。
           // 所以球能答就只出球卡；球 120 秒没答、或球不可用，才让主窗口出卡。
+          const uiPromise = startUiDecide()
           const ballDeadline = new Promise((resolve) => { setTimeout(() => resolve({ from: 'timeout', value: '' }), 120000) })
           const outcome = await Promise.race([
             ballPromise.then((value) => ({ from: 'ball', value })),
+            uiPromise.then((value) => ({ from: 'ui', value })),
             ballDeadline
           ])
-          if (outcome.from === 'timeout' || (outcome.from === 'ball' && outcome.value === '')) {
-            logHost('approval ball unavailable, falling back to ui ' + id)
-            return startUiDecide().then((value) => value)
+          if (outcome.from === 'timeout') {
+            logHost('approval still pending after 120s, waiting for ui ' + id)
+            return uiPromise
+          }
+          if (outcome.from === 'ball' && outcome.value === '') {
+            logHost('approval ball returned empty, waiting for ui ' + id)
+            return uiPromise
           }
           if (outcome.value === 'allowed-once' || outcome.value === 'rejected') {
             if (outcome.from === 'ui') {
