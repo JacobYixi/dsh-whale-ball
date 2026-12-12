@@ -1,21 +1,18 @@
 {
-  "name": "dsh-whale-ball",
-  "version": "1.1.1",
-  "description": "鲸尾悬浮球：Windows 桌面悬浮球 + WebView2 聊天窗，带主题皮肤、布纹质感、三档颜色模式与贴边半隐，直接对接当前 DSH 会话。",
+  "name": "dsh-desktop-ball",
+  "version": "1.1.2",
+  "description": "桌面悬浮球：Windows 桌面悬浮球 + WebView2 聊天窗口，支持模型、权限、推理等级切换，图片/附件上传，图标裁剪、形状、大小、聊天背景区域与消息颜色自定义。",
   "type": "module",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/JacobYixi/dsh-whale-ball.git"
+    "url": "git+https://github.com/han8421/dsh-desktop-ball.git"
   },
-  "homepage": "https://github.com/JacobYixi/dsh-whale-ball#readme",
+  "homepage": "https://github.com/han8421/dsh-desktop-ball#readme",
   "bugs": {
-    "url": "https://github.com/JacobYixi/dsh-whale-ball/issues"
+    "url": "https://github.com/han8421/dsh-desktop-ball/issues"
   },
-  "author": "JacobYixi",
-  "contributors": [
-    "han8421 (upstream dsh-desktop-ball)"
-  ],
+  "author": "han8421",
   "icon": "icon.png",
   "os": [
     "win32"
@@ -37,26 +34,20 @@
     "locale/*.json",
     "icon.png",
     "native/*.ps1",
-    "native/theme/*.png",
     "native/webview2/*",
     "README.md",
-    "README.en.md",
     "LICENSE",
-    "docs/*.md",
-    "docs/*.png",
-    "screenshots.json",
-    "screenshots/*.png",
-    "screenshots/*.gif"
+    "docs/*",
+    "screenshots.json"
   ],
   "keywords": [
     "dsh",
     "dsh-plugin",
     "dsh-bundle",
     "desktop-ball",
+    "quick-chat",
     "floating-window",
-    "desktop",
-    "whale",
-    "theme"
+    "desktop"
   ],
   "dsh": {
     "bundle": {
@@ -79,5 +70,9 @@
   },
   "publishConfig": {
     "access": "public"
+  },
+  "scripts": {
+    "check": "node scripts/check.mjs",
+    "test": "node --test tests/*.test.mjs"
   }
 }
