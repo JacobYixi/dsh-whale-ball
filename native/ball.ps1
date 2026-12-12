@@ -38,6 +38,25 @@ try {
 Add-Type -AssemblyName PresentationFramework
 Add-Type -AssemblyName PresentationCore
 Add-Type -AssemblyName WindowsBase
+try {
+  if (-not [System.Windows.Application]::Current) { $script:ballApp = New-Object System.Windows.Application }
+  $script:ballApp = [System.Windows.Application]::Current
+  if ($script:ballApp) {
+    $script:ballApp.ShutdownMode = [System.Windows.ShutdownMode]::OnExplicitShutdown
+    $script:ballApp.add_DispatcherUnhandledException({
+      param($sender, $e)
+      try { Write-BallLog ('DISPATCHER UNHANDLED: ' + $e.Exception.Message + ' @ ' + $e.Exception.StackTrace) } catch { }
+      try { $e.Handled = $true } catch { }
+    })
+  }
+  [AppDomain]::CurrentDomain.add_UnhandledException({
+    param($sender, $e)
+    try { Write-BallLog ('APPDOMAIN UNHANDLED: ' + $e.ExceptionObject) } catch { }
+  })
+  Write-BallLog 'app hooks installed (OnExplicitShutdown + unhandled handlers)'
+} catch {
+  try { Write-BallLog ('app hooks failed: ' + $_) } catch { }
+}
 Add-Type -AssemblyName System.Windows.Forms
 
 # Do the balance HTTP request off the UI thread. The result is written to a
@@ -2259,6 +2278,8 @@ function Show-BallQuestion([string]$Id, $Questions) {
 }
 
 function Close-BallApproval {
+  try {
+  } catch { }
   if ($script:approvalWindow -and -not $script:approvalWindow.IsDisposed) { Write-BallLog 'approval card closed' }
   $script:approvalId = ''
   if ($script:approvalTopTimer) {
@@ -2266,7 +2287,7 @@ function Close-BallApproval {
     $script:approvalTopTimer = $null
   }
   if ($script:approvalWindow -and -not $script:approvalWindow.IsDisposed) {
-    try { $script:approvalWindow.Close() } catch { }
+    try { $script:approvalWindow.Hide() } catch { try { $script:approvalWindow.Close() } catch { } }
   }
   $script:approvalWindow = $null
 }
@@ -2439,11 +2460,16 @@ function Show-BallApprovalDone([string]$Message) {
     $border.Padding = New-Object System.Windows.Thickness(16, 13, 16, 13)
     $border.Child = $stack
     $win.Content = $border
+    if ($script:approvalNoticeTimer) { try { $script:approvalNoticeTimer.Stop() } catch { } }
+    $script:approvalNoticeId = $script:approvalId
     $timer = New-Object System.Windows.Threading.DispatcherTimer
     $timer.Interval = [TimeSpan]::FromSeconds(3)
+    $script:approvalNoticeTimer = $timer
     $timer.Add_Tick({
-      $timer.Stop()
-      Close-BallApproval
+      try { $timer.Stop() } catch { }
+      if ($script:approvalId -eq $script:approvalNoticeId) {
+        try { Close-BallApproval } catch { Write-BallLog ('done timer close failed: ' + $_) }
+      }
     })
     $script:approvalNoticeUntil = (Get-Date).AddSeconds(3.2)
 $timer.Start()
@@ -2476,6 +2502,7 @@ function Show-BallApproval([string]$Id, [string]$Title, [string]$Detail, [string
   if ($script:approvalDone.ContainsKey($Id)) { return }
   if ($script:approvalShown.ContainsKey($Id)) { return }
   $script:approvalShown[$Id] = $true
+  $script:approvalShownAt = Get-Date
   if ($script:approvalId -eq $Id -and $script:approvalWindow -and -not $script:approvalWindow.IsDisposed) { return }
   try {
     Close-BallApproval
@@ -3300,6 +3327,16 @@ try {
       $script:dpiY = 1.0
     }
   })
+  try {
+    $appMain = [System.Windows.Application]::Current
+    if ($appMain) { $appMain.ShutdownMode = [System.Windows.ShutdownMode]::OnExplicitShutdown }
+  } catch { Write-BallLog ('shutdown mode failed: ' + $_) }
+  try {
+    [AppDomain]::CurrentDomain.add_UnhandledException({
+      param($s2, $e2)
+      try { Write-BallLog ('UNHANDLED: ' + $e2.ExceptionObject) } catch { }
+    })
+  } catch { }
   $window.Add_Closed({
     try { Stop-BallBalanceRequest } catch { }
     try { if ($script:appearanceTimer) { $script:appearanceTimer.Stop() } } catch { }
@@ -3651,13 +3688,27 @@ try {
             $req = ($reqRaw -replace '^\uFEFF', '') | ConvertFrom-Json
             $script:approvalMissingTicks = 0
             if ($req -and $req.id) { Show-BallApproval ([string]$req.id) ([string]$req.title) ([string]$req.detail) ([string]$req.tool) ([string]$req.cwd) }
+            if ($script:approvalId -and -not $script:approvalDone[$script:approvalId] -and $script:approvalShownAt -and ((Get-Date) - $script:approvalShownAt).TotalSeconds -ge 20) {
+              $script:approvalDone[$script:approvalId] = $true
+              Show-BallApprovalDone '这张审批 20 秒没人处理，已收起；可到主窗口继续'
+            }
           }
         } elseif ($script:approvalId -and ((Get-Date) -ge $script:approvalNoticeUntil)) {
           $script:approvalMissingTicks = [int]$script:approvalMissingTicks + 1
           if ($script:approvalMissingTicks -ge 3) {
+
             Write-BallLog ('approval file missing for ' + $script:approvalMissingTicks + ' ticks, closing')
+
             $script:approvalMissingTicks = 0
-            Close-BallApproval
+
+            if (-not $script:approvalDone[$script:approvalId]) {
+
+              $script:approvalDone[$script:approvalId] = $true
+
+              Show-BallApprovalDone '主窗口已处理这张审批，本卡自动收起'
+
+            }
+
           }
         } else {
           $script:approvalMissingTicks = 0
