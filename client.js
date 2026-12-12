@@ -28,7 +28,7 @@ window.__ModuleLoader__.load({
     const { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } = React
 
     const PLUGIN_ID = 'dsh-desktop-ball'
-    const VERSION = '1.1.1-float'
+    const VERSION = '1.1.2'
     // Keep the original storage key so upgrading users retain history and preferences.
     const STORAGE_KEY = 'dsh-quick-chat.prefs.v1'
 const PREFS_ROUTE = '/dsh-quick-chat-prefs'
