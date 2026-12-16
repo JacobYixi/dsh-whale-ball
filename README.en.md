@@ -4,7 +4,7 @@ A small ball on your Windows desktop: click it and you are talking in your curre
 
 It is not a separate chat client — the ball runs the very DSH session you are already using, so model, permissions, reasoning effort, approval cards and balance all come from DSH itself. **Closing the ball does not interrupt a task; only closing DSH makes it disappear.**
 
-This document describes **1.1.1** (approvals answered on the ball with tool, directory and command on the card; 120-second wait; concurrent approvals queue instead of overwriting each other).
+This document describes **1.1.3**, a **DSH 0.3.0 compatibility update** (entry authentication, question/approval bridges and panel session tracking fixes for the new DSH).
 
 ![The ball on the desktop](https://raw.githubusercontent.com/JacobYixi/dsh-whale-ball/main/screenshots/ball.png)
 
@@ -35,7 +35,7 @@ This is a **fork of [han8421/dsh-desktop-ball](https://github.com/han8421/dsh-de
 
 - **Windows 10 1809+ / Windows 11** (the native half uses WinForms + WebView2 + PowerShell; on other platforms it will simply fail)
 - **WebView2 runtime** (bundled on Windows 11; on Windows 10 install the [Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) if missing)
-- **DSH 0.2.1-rc.2 to 0.3.0** (the `engines.dsh` range, same as upstream)
+- **DSH 0.2.1-rc.2 and above (0.3.0 supported)** (the `engines.dsh` range)
 
 ## Install
 

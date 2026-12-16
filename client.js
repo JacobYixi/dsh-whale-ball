@@ -36,7 +36,7 @@ window.__ModuleLoader__.load({
     const { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } = React
 
     const PLUGIN_ID = 'dsh-whale-ball'
-    const VERSION = '1.1.2'
+    const VERSION = '1.1.3'
     // Keep the original storage key so upgrading users retain history and preferences.
     const STORAGE_KEY = 'dsh-quick-chat.prefs.v1'
 const PREFS_ROUTE = '/dsh-quick-chat-prefs'
@@ -6551,6 +6551,13 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
 
     // User-visible changes only: one line per change, newest version first.
     const CHANGELOG = [
+      {
+        version: '1.1.3',
+        date: '2026-12-16',
+        items: [
+          { zh: '适配 DSH 0.3.0：修复入口认证、问答/审批桥接与面板当前会话联动', en: 'DSH 0.3.0 compatibility: fixed entry authentication, question/approval bridges and panel session tracking for the new DSH' },
+        ],
+      },
       {
         version: '1.1.1',
         date: '2026-12-09',

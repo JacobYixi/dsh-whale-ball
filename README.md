@@ -4,7 +4,7 @@ Windows 桌面上的一个小球，点一下就在当前 DSH 会话里说话。
 
 它不是一个独立聊天客户端：球里跑的就是你正在用的那个 DSH 会话，模型、权限、推理等级、审批卡片、余额全都沿用 DSH 本身。**关掉球不会中断任务，关掉 DSH 球才会消失。**
 
-当前版本 **1.1.1**。历次改动的细目不再重复在 README 里，面板「⋯ → 更新日志」里按版本列着，发版说明在 GitHub Releases。
+当前版本 **1.1.3**。本次更新为**兼容 DSH 0.3.0**：修复 0.3.0 下的入口认证、问答/审批桥接与面板会话联动；历史改动的细目不重复在 README 里，面板「⋯ → 更新日志」按版本列着，发版说明在 GitHub Releases。
 
 ![桌面上的球](https://raw.githubusercontent.com/JacobYixi/dsh-whale-ball/main/screenshots/ball.png)
 
@@ -35,7 +35,7 @@ Windows 桌面上的一个小球，点一下就在当前 DSH 会话里说话。
 
 - **Windows 10 1809 及以上 / Windows 11**（原生部分用 WinForms + WebView2 + PowerShell，其他平台装上去只会报错）
 - **WebView2 运行时**（Win11 自带；Win10 若没有，装 [Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)）
-- **DSH 0.2.1-rc.2 ～ 0.3.0**（`engines.dsh` 约束，与原版一致）
+- **DSH 0.2.1-rc.2 及以上（已适配 0.3.0）**（`engines.dsh` 约束）
 
 ## 安装
 
