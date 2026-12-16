@@ -18,10 +18,9 @@ Windows 桌面上的一个小球，点一下就在当前 DSH 会话里说话。
 
 ![在小窗里继续那场会话](https://raw.githubusercontent.com/JacobYixi/dsh-whale-ball/main/screenshots/demo.gif)
 
-| | |
-| --- | --- |
-| B 站 | [要审批、要回答，都不用切回DeepSeek Harness主窗口——一颗超好用的悬浮球让对话浮在桌面](https://b23.tv/A22s9eY) |
-| 封面 | `screenshots/cover.png` |
+B 站：[要审批、要回答，都不用切回 DeepSeek Harness 主窗口——一颗超好用的悬浮球让对话浮在桌面](https://b23.tv/A22s9eY)
+
+[<img src="https://raw.githubusercontent.com/JacobYixi/dsh-whale-ball/main/screenshots/cover.png" width="720" alt="视频封面">](https://b23.tv/A22s9eY)
 
 ## 和原版的关系（重要）
 
