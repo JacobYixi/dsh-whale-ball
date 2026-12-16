@@ -158,8 +158,8 @@ Everything below is appearance and interaction work on top of upstream 0.19.0; *
 - If the plugin is not installed, the entry point is not rendered and nothing breaks
 
 **Approval and questions** (not in upstream)
-- Approval: “Reject / Approve once” bubble next to the ball, for any session; unanswered requests fall back to the main window
-- Questions: questions, options (multi-select supported) and a multi-line box; once the main window answers or skips, the ball bubble closes itself
+- Approval: when the host actually asks (policy set to “ask”), the card next to the ball shows the tool, reason, command and directory with “Reject / Approve once”; the main window keeps its approval card too and whichever is answered first wins. Concurrent approvals queue on the ball; after 120 seconds the request keeps waiting in the main window; answering in the main window dismisses the ball card.
+- Questions: the question card is rendered by DSH’s native question view inside the ball panel. If the panel is open on the same session it shows directly; if the panel is closed on the same session the ball shows “click to open the panel”; for another session it shows “answer in the main window” and clicking only focuses the main window without switching the panel (switching would cancel the pending question). Answering or skipping in the main window closes the notification bubble.
 
 **Screenshots**
 - Right-click → screenshot translate / ask → drag a region
