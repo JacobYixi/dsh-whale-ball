@@ -1,12 +1,5 @@
 # Whale-tail Ball · dsh-whale-ball
 
-> ⚠️ **Compatibility notice · 2026-12-13**
-> This build targets **DSH 0.2.x**. **DSH 0.3.0-rc.1 (latest) is not supported yet — adaptation in progress** (｡•́︿•̀｡)
-> On 0.3.0-rc.1 you may see the ball fail to start, the panel stuck on the login page, or the plugin silently not loading.
-> Progress will be noted here and in the release notes. When filing an issue, please include `dsh --version` output — thank you (๑•̀ㅂ•́)و✧
-
-
-
 A small ball on your Windows desktop: click it and you are talking in your current DSH session.
 
 It is not a separate chat client — the ball runs the very DSH session you are already using, so model, permissions, reasoning effort, approval cards and balance all come from DSH itself. **Closing the ball does not interrupt a task; only closing DSH makes it disappear.**

@@ -1449,16 +1449,92 @@ function killPreviousHelper(root) {
 }
 
 /**
+
+ * 兼容层：DSH 各版本对「带鉴权的本地 URL」暴露方式不同。
+ * 0.2.1-rc 系列有 connection.authenticatedUrl(base)；更新的宿主改成了
+ * connection.authentication.token / connection.entryUrl。任一存在即可，
+ * 都没有就退回裸 base（面板会走登录页，但球至少能起）。
+ */
+function resolveAuthenticatedUrl(ctx, base) {
+  const conn = ctx && ctx.connection
+  try {
+    const keys = (o) => (o && typeof o === 'object' ? Object.keys(o).join(',') : String(typeof o))
+    logHost('auth probe conn keys=[' + keys(conn) + ']')
+    logHost('auth probe webServer keys=[' + keys(ctx && ctx.webServer) + ']')
+    try { const a = conn && conn.authentication; logHost('auth probe authentication type=' + typeof a + ' keys=' + keys(a)) } catch (e2) { logHost('auth probe authentication blocked: ' + (e2 && e2.message ? e2.message : e2)) }
+    logHost('auth probe conn.authUrl=' + typeof (conn && conn.authenticatedUrl) + ' ws.authenticatedUrl=' + typeof (ctx && ctx.webServer && ctx.webServer.authenticatedUrl))
+  } catch (e) { logHost('auth probe failed: ' + (e && e.message ? e.message : e)) }
+  try {
+    const auth = (typeof ctx.get === 'function' ? ctx.get('authentication') : null) || (ctx && ctx.authentication)
+    if (auth && typeof auth.authenticatedUrl === 'function') {
+      const u = auth.authenticatedUrl(base)
+      if (u) return u
+    }
+    if (auth && typeof auth.token === 'string' && auth.token) {
+      const u = new URL(base)
+      u.searchParams.set('token', auth.token)
+      return u.href
+    }
+  } catch (error) { logHost('auth via authentication service failed: ' + (error && error.message ? error.message : error)) }
+  try {
+    if (conn && typeof conn.authenticatedUrl === 'function') return conn.authenticatedUrl(base)
+  } catch { /* fall through */ }
+  try {
+    const token = conn && conn.authentication && conn.authentication.token
+    if (typeof token === 'string' && token) {
+      const u = new URL(base)
+      u.searchParams.set('token', token)
+      return u.href
+    }
+  } catch { /* fall through */ }
+  try {
+    if (conn && typeof conn.entryUrl === 'function') return conn.entryUrl(base)
+    if (conn && typeof conn.entryUrl === 'string' && conn.entryUrl) return conn.entryUrl
+  } catch { /* fall through */ }
+  return base
+}
+
+/**
  * Start the desktop ball and return its disposer.
  * @param {import('@deepseek-ai/cordis').Context} ctx - Host context with connection and webServer.
  * @returns {() => void} disposer owned by the plugin fiber.
  */
+function startBalanceCache(ctx, root) {
+  const cachePath = join(root, 'balance.json')
+  let stopped = false
+  const tick = async () => {
+    if (stopped) return
+    try {
+      const account = typeof ctx.get === 'function' ? ctx.get('deepseekAccount') : undefined
+      if (account && typeof account.getBalance === 'function') {
+        const language = readAppearance(root).language === 'en' ? 'en-US' : 'zh-CN'
+        const result = await account.getBalance({
+          version: CLIENT_VERSION,
+          locale: language,
+          timezoneOffsetSeconds: -new Date().getTimezoneOffset() * 60,
+        })
+        if (result) writeFileSync(cachePath, JSON.stringify({ at: Date.now(), payload: result }), 'utf8')
+      }
+    } catch (error) {
+      logHost('balance cache failed: ' + (error instanceof Error ? error.stack || error.message : String(error)))
+    }
+    if (!stopped) {
+      const next = setTimeout(tick, 45000)
+      if (typeof next.unref === 'function') next.unref()
+    }
+  }
+  const first = setTimeout(tick, 2500)
+  if (typeof first.unref === 'function') first.unref()
+  return () => { stopped = true }
+}
+
 function startDesktopBall(ctx, balanceToken) {
   const root = localRoot()
   killPreviousHelper(root)
 
   const base = `${ctx.webServer.protocol}//127.0.0.1:${ctx.webServer.port}`
-  const url = new URL(ctx.connection.authenticatedUrl(base))
+  const authUrl = ballEntryUrl || resolveAuthenticatedUrl(ctx, base)
+  const url = new URL(authUrl)
   url.searchParams.set('dsh-ball-v', CLIENT_VERSION)
   const nonce = randomBytes(4).toString('hex')
   url.hash = `dsh-quick-chat=${nonce}`
@@ -1635,7 +1711,48 @@ function createPrefsHandler(root) {
  * Register the Windows desktop ball. Other platforms keep the renderer-only
  * bubble from the client half.
  */
+let ballEntryUrl = ''
 export function apply(ctx) {
+  try {
+    ctx.on('webserver/entry-url', (baseUrl, entries) => {
+      try {
+        const list = Array.isArray(entries) ? entries : []
+        logHost('ball entry-url payload=' + JSON.stringify({
+          baseUrl: String(baseUrl || '').slice(0, 120),
+          entries: list.slice(0, 6).map((e) => ({
+            label: e && e.label,
+            url: String((e && e.url) || '').slice(0, 160),
+            hasToken: /[?&]token=/.test(String((e && e.url) || '')),
+          })),
+        }).slice(0, 700))
+      } catch (e) { }
+      const signedEntry = (Array.isArray(entries) ? entries : []).find(
+        (e) => e && typeof e.url === 'string' && /[?&]token=/.test(e.url),
+      )
+      const u = signedEntry ? signedEntry.url : baseUrl
+      const pick = (o, keys) => { for (const k of keys) { const v = o && o[k]; if (typeof v === 'string' && v) return v } return '' }
+      const entryUrlFromPayload = (u) => {
+        if (typeof u === 'string') return { url: u, token: '' }
+        const url = pick(u, ['url', 'href', 'entry', 'link', 'address', 'base'])
+        const token = pick(u, ['token', 'secret', 'launchToken']) || pick(u && (u.auth || u.authentication || u.token && u.token.value || {}), ['token', 'value'])
+        return { url, token }
+      }
+      const parsed = entryUrlFromPayload(u)
+      let next = parsed.url
+      // ball entry-url token carry: web instance emits entry-url without token, reuse the saved one
+      if (next && !parsed.token && !String(next).includes('token=')) {
+        try {
+          const savedState = JSON.parse(readFileSync(join(root, 'state.json'), 'utf8'))
+          const saved = /[?&]token=([^&\s]+)/.exec(String(savedState && savedState.url ? savedState.url : ''))
+          if (saved) next = next + (String(next).includes('?') ? '&' : '?') + 'token=' + saved[1]
+        } catch (error) { }
+      }
+      if (next && parsed.token && !next.includes('token=')) {
+        next = next + (next.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(parsed.token)
+      }
+      if (next) { ballEntryUrl = next; logHost('ball entry-url captured len=' + next.length) }
+    })
+  } catch (e) { logHost('ball entry-url listen failed: ' + (e && e.message ? e.message : e)) }
   dqConnectionGetter = () => ctx.get('connection')
   const quickChatActive = { sessionId: '', panelOpen: false, pendingSwitch: '' }
 
@@ -1667,30 +1784,44 @@ function notifyQuestionWhenPanelClosed(sessionId) {
   try {
     let activeSid = ''
     let panelOpen = false
-    try { activeSid = quickChatActive && quickChatActive.sessionId ? String(quickChatActive.sessionId) : '' ; panelOpen = !!(quickChatActive && quickChatActive.panelOpen) } catch { }
-    if (!activeSid || !panelOpen) {
+    let havePanelState = false
+    try {
+      const ps = JSON.parse(readFileSync(join(root, 'panel-state.json'), 'utf8').replace(/^\uFEFF/, ''))
+      if (ps && typeof ps.open === 'boolean') {
+        panelOpen = ps.open
+        havePanelState = true
+      }
+    } catch { }
+    try {
+      activeSid = quickChatActive && quickChatActive.sessionId ? String(quickChatActive.sessionId) : ''
+      if (!havePanelState) panelOpen = !!(quickChatActive && quickChatActive.panelOpen)
+    } catch { }
+    if (!activeSid) {
       try {
         const st = JSON.parse(readFileSync(join(root, 'active-session.json'), 'utf8').replace(/^\uFEFF/, ''))
         if (!activeSid) activeSid = String(st.sessionId || '')
-        panelOpen = panelOpen || !!st.panelOpen
+        if (!havePanelState) panelOpen = !!st.panelOpen
       } catch { }
     }
-    // 面板开着且就是这个会话：面板里直接出卡，不用气泡
-    if (panelOpen && activeSid && String(sessionId) === activeSid) return
-    writeFileSync(join(root, 'notify-request.json'), JSON.stringify({
+    const sameSession = Boolean(activeSid && String(sessionId) === activeSid)
+    // 面板开着且就是这条会话：面板 dock 直接渲染问答卡，不再弹气泡
+    if (panelOpen && sameSession) return
+    const noticeTitle = '有新的提问'
+    const noticeDetail = sameSession
+      ? '点一下打开面板，停在这条会话里直接答'
+      : '请到主窗口回答（面板切过去会取消）'
+    const noticeAction = sameSession ? 'open' : 'hint'
+    const notice = {
       kind: 'question',
       sessionId: String(sessionId),
+      action: noticeAction,
       title: noticeTitle,
       detail: noticeDetail,
       at: Date.now(),
-    }), 'utf8')
-    writeFileSync(join(root, 'notify.json'), JSON.stringify({
-      title: noticeTitle,
-      detail: noticeDetail,
-      sessionId: String(sessionId),
-      at: Date.now(),
-    }), 'utf8')
-    logHost('question notify (panel ' + (panelOpen ? 'open, other session' : 'closed') + ') for ' + String(sessionId))
+    }
+    writeFileSync(join(root, 'notify-request.json'), JSON.stringify(notice), 'utf8')
+    writeFileSync(join(root, 'notify.json'), JSON.stringify(notice), 'utf8')
+    logHost('question notify (' + (sameSession ? 'same session -> open panel' : 'other session -> hint main window') + ') for ' + String(sessionId))
   } catch (error) {
     logHost('question notify failed: ' + String(error && error.message ? error.message : error))
   }
@@ -2102,6 +2233,7 @@ function notifyQuestionWhenPanelClosed(sessionId) {
       () =>
         ctx.webServer.register({
           kind: 'prefix',
+          auth: 'anonymous',
           path: APPEARANCE_ROUTE,
           handler: createAppearanceHandler(root, ctx),
         }),
@@ -2116,6 +2248,7 @@ function notifyQuestionWhenPanelClosed(sessionId) {
       () =>
         ctx.webServer.register({
           kind: 'prefix',
+          auth: 'anonymous',
           path: '/dsh-quick-chat-question-switch',
           handler: async (req, res) => {
             if (dqRequireToken(req, res)) return
@@ -2142,6 +2275,7 @@ function notifyQuestionWhenPanelClosed(sessionId) {
       () =>
         ctx.webServer.register({
           kind: 'prefix',
+          auth: 'anonymous',
           path: '/dsh-quick-chat-active',
           handler: async (req, res) => {
             if (dqRequireToken(req, res)) return
@@ -2179,6 +2313,7 @@ function notifyQuestionWhenPanelClosed(sessionId) {
       () =>
         ctx.webServer.register({
           kind: 'prefix',
+          auth: 'anonymous',
           path: PREFS_ROUTE,
           handler: createPrefsHandler(root),
         }),
@@ -2193,6 +2328,7 @@ function notifyQuestionWhenPanelClosed(sessionId) {
       () =>
         ctx.webServer.register({
           kind: 'prefix',
+          auth: 'anonymous',
           path: NEW_SESSION_ROUTE,
           handler: createNewSessionHandler(ctx),
         }),
@@ -2216,6 +2352,7 @@ function notifyQuestionWhenPanelClosed(sessionId) {
       () =>
         ctx.webServer.register({
           kind: 'prefix',
+          auth: 'anonymous',
           path: BALANCE_ROUTE,
           handler: createBalanceHandler(ctx, balanceToken, root),
         }),
@@ -2226,7 +2363,14 @@ function notifyQuestionWhenPanelClosed(sessionId) {
   }
 
   try {
-    ctx.effect(() => startDesktopBall(ctx, balanceToken), 'quick-chat: desktop ball')
+    // delayedBoot: 等 webserver/entry-url 先到（带 token 的登录链接），再起球
+  ctx.effect(() => {
+    const timer = setTimeout(() => {
+      try { startDesktopBall(ctx, balanceToken) } catch (e) { logHost('ball start failed: ' + (e && e.message ? e.message : e)) }
+            try { startBalanceCache(ctx, root) } catch (e) { logHost('balance cache start failed: ' + (e && e.message ? e.message : e)) }
+    }, 1200)
+    return () => clearTimeout(timer)
+  }, 'quick-chat: desktop ball')
     logHost('desktop ball requested')
     console.info('[quick-chat] desktop ball requested')
   } catch (error) {

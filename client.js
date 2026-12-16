@@ -1,5 +1,6 @@
+if (!window.__DQC_DEFINED__) { window.__DQC_DEFINED__ = 1;
 window.__ModuleLoader__.load({
-  id: 'dsh-desktop-ball',
+  id: 'dsh-whale-ball',
   factory: (require) => {
     const module = { exports: {} }
     const exports = module.exports
@@ -24,10 +25,17 @@ window.__ModuleLoader__.load({
       .catch(function () {})
     const React = require('react')
     const ReactDOM = require('react-dom')
+    // web 版把 createRoot 放在 react-dom/client，老实现只在 react-dom 上；这里统一兜底
+    const __dqReactDOM = (() => {
+      if (ReactDOM && typeof ReactDOM.createRoot === 'function') return ReactDOM
+      try { const c = require('react-dom/client'); if (c && typeof c.createRoot === 'function') return c } catch { }
+      try { const c = require('react-dom'); if (c && typeof c.createRoot === 'function') return c } catch { }
+      return ReactDOM
+    })()
     const h = React.createElement
     const { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } = React
 
-    const PLUGIN_ID = 'dsh-desktop-ball'
+    const PLUGIN_ID = 'dsh-whale-ball'
     const VERSION = '1.1.2'
     // Keep the original storage key so upgrading users retain history and preferences.
     const STORAGE_KEY = 'dsh-quick-chat.prefs.v1'
@@ -1071,13 +1079,15 @@ function savePrefs(patch) {
      */
     function standaloneInfo() {
       try {
+        if (window.__DQC_STANDALONE__ === 1) { try { fetch('/dsh-quick-chat/log?m=standalone-via-flag') } catch { } ; return { nonce: '' } }
         const match = /^#dsh-quick-chat(?:=([A-Za-z0-9_-]{1,64}))?$/.exec(location.hash || '')
-        return match ? { nonce: match[1] || '' } : null
+        if (match) return { nonce: match[1] || '' }
+        if (isWebViewHost()) { try { fetch('/dsh-quick-chat/log?m=standalone-via-webview') } catch { } ; return { nonce: '' } }
+        return null
       } catch {
         return null
       }
     }
-
     /** True when the page is hosted by the plugin's own WebView2 window. */
     function isWebViewHost() {
       try {
@@ -3437,7 +3447,7 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
     try {
       void fetch('/dsh-quick-chat-active', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', 'x-dq-token': __dqToken },
         body: JSON.stringify({ sessionId: this.sessionId || '', panelOpen: panelOpen !== false }),
       }).catch(() => {})
     } catch (error) {
@@ -5096,7 +5106,7 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
         doc.body.style.overflow = 'hidden'
         doc.body.style.background = 'var(--dqc-bg)'
         this.pipHost = host
-        this.pipRoot = ReactDOM.createRoot(host)
+        this.pipRoot = __dqReactDOM.createRoot(host)
         this.pipRoot.render(h(PipWindow, { controller: this }))
         this.store.set({ mode: 'pip', open: true, historyOpen: false, menuOpen: false })
         this.pipKeyHandler = (event) => {
@@ -7245,7 +7255,7 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
           wide ? h('span', { className: 'dqc-sidebar-label' }, t('appName')) : null,
           wide ? h('span', { className: 'dqc-sidebar-kbd' }, 'Alt Q') : null,
         ),
-        ReactDOM.createPortal(h(QuickChatShell, { controller }), document.body),
+        __dqReactDOM.createPortal(h(QuickChatShell, { controller }), document.body),
       )
     }
 
@@ -10051,7 +10061,7 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
         const host = document.createElement('div')
         host.setAttribute('data-dqc-standalone-host', '')
         document.body.append(host)
-        const root = ReactDOM.createRoot(host)
+        const root = __dqReactDOM.createRoot(host)
         root.render(h(StandaloneRoot, { controller }))
         ctx.effect(
           () => () => {
@@ -10070,7 +10080,7 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
         const host = document.createElement('div')
         host.setAttribute('data-dqc-embedded-host', '')
         document.body.append(host)
-        const root = ReactDOM.createRoot(host)
+        const root = __dqReactDOM.createRoot(host)
         root.render(h(QuickChatShell, { controller }))
         const removeShrinkButton = mountShrinkButton(controller)
         ctx.effect(
@@ -10104,3 +10114,4 @@ html[data-dqc-standalone="1"] body{background:var(--dsw-alias-bg-base,#f7f8fa)}
     return module.exports
   },
 })
+}

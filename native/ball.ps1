@@ -1242,10 +1242,26 @@ function Show-ChatWindow {
     }
     if ($script:chatPrewarmed) {
       $bounds = Get-ChatBounds
+            # clamp-chat-bounds：投影算错时会把面板推到屏幕外（实测 2076 > 1440），clamp 保证可见
+      try {
+        $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+        if ($bounds[0] + $bounds[2] -gt $wa.Right -or $bounds[1] + $bounds[3] -gt $wa.Bottom -or $bounds[0] -lt $wa.Left -or $bounds[1] -lt $wa.Top) {
+          $bounds[0] = [Math]::Max($wa.Left, $wa.Right - $bounds[2] - 12)
+          $bounds[1] = [Math]::Max($wa.Top, $wa.Bottom - $bounds[3] - 12)
+        }
+      } catch { }
       $script:chatForm.Bounds = New-Object System.Drawing.Rectangle($bounds[0], $bounds[1], $bounds[2], $bounds[3])
+      Write-BallLog ('promote bounds=' + $bounds[0] + ',' + $bounds[1] + ' ' + $bounds[2] + 'x' + $bounds[3])
       $script:chatForm.TopMost = $script:chatPinned
       $script:chatPrewarmed = $false
       Write-BallLog 'chat window promoted from warm'
+      # promote-topmost-flash: 预热窗在屏外时 Visible 已为 true，Show()/Activate() 不会把它提到前面，
+      # 于是面板被其它窗口盖住。先强制置顶再在下一帧回落到用户偏好。
+      try {
+        $script:chatForm.TopMost = $true
+        $script:chatForm.Activate()
+        # 保持置顶：面板是浮层，回落会让它被别的窗口盖住
+      } catch { }
     }
     if (-not $script:chatForm.Visible) { $script:chatForm.Show() }
     Write-PanelState $true
@@ -1400,6 +1416,7 @@ function New-ChatWindow {
 })();
 "@
         [void]$core.AddScriptToExecuteOnDocumentCreatedAsync($bootScript)
+        try { [void]$core.AddScriptToExecuteOnDocumentCreatedAsync('window.__DQC_STANDALONE__=1;') ; Write-BallLog 'standalone flag injected' } catch { Write-BallLog ("standalone flag failed: " + $_) }
       } catch {
         Write-BallLog "chat boot background failed: $_"
       }
@@ -1973,310 +1990,7 @@ function Update-BallQuestionToggles([string]$QuestionId) {
   }
 }
 
-function Show-BallQuestion([string]$Id, $Questions) {
-  if ([string]::IsNullOrWhiteSpace($Id)) { return }
-  if ($script:questionId -eq $Id -and $script:questionWindow -and -not $script:questionWindow.IsDisposed) { return }
-  try {
-    Close-BallQuestion
-    $dark = ((Get-ThemeVariant) -eq 'dark')
-    $bgHex = if ($dark) { '#232329' } else { '#FFFFFF' }
-    $fgHex = if ($dark) { '#ECEEF4' } else { '#17171C' }
-    $mutedHex = if ($dark) { '#A6ACB9' } else { '#5A6070' }
-    $edgeHex = if ($dark) { '#3C3C48' } else { '#E4E7EF' }
-    $okHex = if ($dark) { '#2A5BD7' } else { '#2F6BFF' }
-    $chipHex = if ($dark) { '#2C2C36' } else { '#F4F6FB' }
-
-    $win = New-Object System.Windows.Window
-    $win.WindowStyle = [System.Windows.WindowStyle]::None
-    $win.AllowsTransparency = $true
-    $win.Background = [System.Windows.Media.Brushes]::Transparent
-    $win.ShowInTaskbar = $false
-    $win.Topmost = $true
-    $win.ResizeMode = [System.Windows.ResizeMode]::NoResize
-    $win.SizeToContent = [System.Windows.SizeToContent]::WidthAndHeight
-
-    $border = New-Object System.Windows.Controls.Border
-    $border.Background = ConvertTo-BallBrush $bgHex
-    $border.BorderBrush = ConvertTo-BallBrush $edgeHex
-    $border.BorderThickness = New-Object System.Windows.Thickness(1)
-    $border.CornerRadius = New-Object System.Windows.CornerRadius(12)
-    $border.Padding = New-Object System.Windows.Thickness(14, 12, 14, 12)
-    $border.Margin = New-Object System.Windows.Thickness(14)
-    $border.Width = 360
-    $shadow = New-Object System.Windows.Media.Effects.DropShadowEffect
-    $shadow.BlurRadius = 22
-    $shadow.ShadowDepth = 5
-    $shadow.Opacity = 0.24
-    $shadow.Direction = 270
-    $border.Effect = $shadow
-
-    $stack = New-Object System.Windows.Controls.StackPanel
-
-    $title = New-Object System.Windows.Controls.TextBlock
-    $title.Text = if (@($Questions).Count -gt 1) { ('DSH 有 {0} 个问题需要你回答' -f @($Questions).Count) } else { 'DSH 提问' }
-    $title.Foreground = ConvertTo-BallBrush $mutedHex
-    $title.FontSize = 11
-    [void]$stack.Children.Add($title)
-
-    $index = 0
-    foreach ($question in @($Questions)) {
-      $index += 1
-      $qid = ''
-      $text = ''
-      $header = ''
-      $multi = $false
-      $options = @()
-      try { $qid = [string]$question.id } catch { }
-      try { $text = [string]$question.question } catch { }
-      try { $header = [string]$question.header } catch { }
-      try { $multi = [bool]$question.multi } catch { }
-      try { $options = @($question.options) } catch { }
-      if ([string]::IsNullOrWhiteSpace($qid)) { continue }
-
-      if ($header) {
-        $head = New-Object System.Windows.Controls.TextBlock
-        $head.Text = $header
-        $head.Foreground = ConvertTo-BallBrush $mutedHex
-        $head.FontSize = 10.5
-        $head.Margin = New-Object System.Windows.Thickness(0, 10, 0, 0)
-        [void]$stack.Children.Add($head)
-      }
-
-      $body = New-Object System.Windows.Controls.TextBlock
-      $body.Text = $text
-      $body.Foreground = ConvertTo-BallBrush $fgHex
-      $body.FontSize = 13
-      $body.FontWeight = [System.Windows.FontWeights]::SemiBold
-      $body.Margin = New-Object System.Windows.Thickness(0, 4, 0, 0)
-      $body.TextWrapping = [System.Windows.TextWrapping]::Wrap
-      [void]$stack.Children.Add($body)
-
-      $script:questionSelections[$qid] = New-Object System.Collections.ArrayList
-      $script:questionButtons[$qid] = New-Object System.Collections.ArrayList
-
-      foreach ($option in $options) {
-        $label = ''
-        try { $label = [string]$option.label } catch { }
-        if ([string]::IsNullOrWhiteSpace($label)) { continue }
-        $button = New-Object System.Windows.Controls.Button
-        $button.Content = $label
-        $button.FontSize = 12
-        $button.HorizontalContentAlignment = [System.Windows.HorizontalAlignment]::Left
-        $button.Padding = New-Object System.Windows.Thickness(10, 6, 10, 6)
-        $button.Margin = New-Object System.Windows.Thickness(0, 6, 0, 0)
-        $button.Background = ConvertTo-BallBrush $chipHex
-        $button.Foreground = ConvertTo-BallBrush $fgHex
-        $button.BorderThickness = New-Object System.Windows.Thickness(0)
-        $button.Cursor = [System.Windows.Input.Cursors]::Hand
-        $button.Tag = ('{0}|{1}|{2}' -f $qid, $(if ($multi) { '1' } else { '0' }), $label)
-        $button.Add_Click({
-          param($sender, $args)
-          $parts = [string]$sender.Tag -split '\|', 3
-          if ($parts.Count -lt 3) { return }
-          $target = $parts[0]
-          $isMulti = ($parts[1] -eq '1')
-          $picked = $parts[2]
-          if (-not $script:questionSelections.ContainsKey($target)) {
-            $script:questionSelections[$target] = New-Object System.Collections.ArrayList
-          }
-          $bucket = $script:questionSelections[$target]
-          if ($isMulti) {
-            if ($bucket -contains $picked) { [void]$bucket.Remove($picked) } else { [void]$bucket.Add($picked) }
-          } else {
-            [void]$bucket.Clear()
-            [void]$bucket.Add($picked)
-          }
-          Update-BallQuestionToggles $target
-        })
-        [void]$script:questionButtons[$qid].Add(@{ label = $label; button = $button })
-        [void]$stack.Children.Add($button)
-      }
-
-      $box = New-Object System.Windows.Controls.TextBox
-      $box.FontSize = 12
-      $box.Padding = New-Object System.Windows.Thickness(8, 6, 8, 6)
-      $box.Margin = New-Object System.Windows.Thickness(0, 8, 0, 0)
-      $box.MinHeight = 30
-      $box.MaxHeight = 90
-      $box.AcceptsReturn = $true
-      $box.TextWrapping = [System.Windows.TextWrapping]::Wrap
-      $box.VerticalScrollBarVisibility = [System.Windows.Controls.ScrollBarVisibility]::Auto
-      $box.Background = ConvertTo-BallBrush $chipHex
-      $box.Foreground = ConvertTo-BallBrush $fgHex
-      $box.BorderThickness = New-Object System.Windows.Thickness(0)
-      $box.CaretBrush = ConvertTo-BallBrush $fgHex
-      $box.ToolTip = '也可以直接输入回答（Ctrl+Enter 提交）'
-      [void]$stack.Children.Add($box)
-      $script:questionInputs[$qid] = $box
-    }
-
-    $hint = New-Object System.Windows.Controls.TextBlock
-    $hint.Text = '选项可点选；也可以直接在框里打字，Ctrl+Enter 提交'
-    $hint.Foreground = ConvertTo-BallBrush $mutedHex
-    $hint.FontSize = 10.5
-    $hint.Margin = New-Object System.Windows.Thickness(2, 6, 0, 0)
-    $hint.TextWrapping = [System.Windows.TextWrapping]::Wrap
-    [void]$stack.Children.Add($hint)
-
-    $row = New-Object System.Windows.Controls.StackPanel
-    $row.Orientation = [System.Windows.Controls.Orientation]::Horizontal
-    $row.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Right
-    $row.Margin = New-Object System.Windows.Thickness(0, 10, 0, 0)
-
-    $deferButton = New-Object System.Windows.Controls.Button
-    $deferButton.Content = '去主窗口回答'
-    $deferButton.FontSize = 12
-    $deferButton.Padding = New-Object System.Windows.Thickness(10, 4, 10, 4)
-    $deferButton.Margin = New-Object System.Windows.Thickness(0, 0, 8, 0)
-    $deferButton.Background = ConvertTo-BallBrush $chipHex
-    $deferButton.Foreground = ConvertTo-BallBrush $mutedHex
-    $deferButton.BorderThickness = New-Object System.Windows.Thickness(0)
-    $deferButton.Add_Click({ Send-BallQuestionAnswer $true })
-    [void]$row.Children.Add($deferButton)
-
-    $submit = New-Object System.Windows.Controls.Button
-    $submit.Content = '提交'
-    $submit.FontSize = 12
-    $submit.Padding = New-Object System.Windows.Thickness(14, 4, 14, 4)
-    $submit.Background = ConvertTo-BallBrush $okHex
-    $submit.Foreground = [System.Windows.Media.Brushes]::White
-    $submit.BorderThickness = New-Object System.Windows.Thickness(0)
-    $submit.Add_Click({ Send-BallQuestionAnswer $false })
-    [void]$row.Children.Add($submit)
-
-    [void]$stack.Children.Add($row)
-    $scroll = New-Object System.Windows.Controls.ScrollViewer
-    $scroll.VerticalScrollBarVisibility = [System.Windows.Controls.ScrollBarVisibility]::Auto
-    $scroll.HorizontalScrollBarVisibility = [System.Windows.Controls.ScrollBarVisibility]::Disabled
-    $scroll.Content = $stack
-    $border.Child = $scroll
-    $win.Content = $border
-    # 问题多时内容会高于屏幕：按工作区高度封顶 + 可滚动，否则下面的按钮点不到
-    $workAreaQ = [System.Windows.SystemParameters]::WorkArea
-    $border.MaxHeight = [Math]::Max(280, ($workAreaQ.Height * 0.86))
-    # DragMove() 在 ScrollViewer 里会被吞掉，改成手动拖：记录起点 + Preview 事件里算位移
-    $script:qDrag = $false
-    $script:qStartCursor = [System.Windows.Point]::new(0, 0)
-    $script:qStartLeft = 0.0
-    $script:qStartTop = 0.0
-    $win.Add_PreviewMouseLeftButtonDown({
-      param($sender, $args)
-      try {
-        $src = $args.OriginalSource
-        $typeName = if ($src) { $src.GetType().Name } else { "" }
-        if ($typeName -match "Button|TextBox|ScrollBar|Thumb|RepeatButton") { return }
-        $script:qDrag = $true
-        $cursorPos = [System.Windows.Forms.Cursor]::Position
-        $script:qStartCursor = [System.Windows.Point]::new($cursorPos.X, $cursorPos.Y)
-        $script:qStartLeft = [double]$script:questionWindow.Left
-        $script:qStartTop = [double]$script:questionWindow.Top
-      } catch { }
-    })
-    $win.Add_PreviewMouseMove({
-      param($sender, $args)
-      if (-not $script:qDrag) { return }
-      try {
-        if ($args.LeftButton -ne [System.Windows.Input.MouseButtonState]::Pressed) { $script:qDrag = $false; return }
-        $cursorPos = [System.Windows.Forms.Cursor]::Position
-        $sx = if ($script:dpiX -gt 0) { $script:dpiX } else { 1 }
-        $sy = if ($script:dpiY -gt 0) { $script:dpiY } else { 1 }
-        $target = $script:questionWindow
-        $target.Left = $script:qStartLeft + (($cursorPos.X - $script:qStartCursor.X) / $sx)
-        $target.Top = $script:qStartTop + (($cursorPos.Y - $script:qStartCursor.Y) / $sy)
-      } catch { }
-    })
-    $win.Add_PreviewMouseLeftButtonUp({
-      param($sender, $args)
-      $script:qDrag = $false
-      try {
-        $target = $script:questionWindow
-        if (-not $target) { return }
-        $areaR = [System.Windows.SystemParameters]::WorkArea
-        $w = if ($target.ActualWidth -gt 0) { $target.ActualWidth } else { 388 }
-        $h = if ($target.ActualHeight -gt 0) { $target.ActualHeight } else { 300 }
-        if (($target.Left + $w) -gt $areaR.Right) { $target.Left = $areaR.Right - $w - 8 }
-        if (($target.Top + $h) -gt $areaR.Bottom) { $target.Top = $areaR.Bottom - $h - 8 }
-        if ($target.Left -lt $areaR.Left) { $target.Left = $areaR.Left + 8 }
-        if ($target.Top -lt $areaR.Top) { $target.Top = $areaR.Top + 8 }
-      } catch { }
-    })
-
-    $win.Add_KeyDown({
-      param($sender, $args)
-      if ($args.Key -eq [System.Windows.Input.Key]::Escape) { Send-BallQuestionAnswer $true }
-      if ($args.Key -eq [System.Windows.Input.Key]::Enter -and ([System.Windows.Input.Keyboard]::Modifiers -band [System.Windows.Input.ModifierKeys]::Control)) {
-        Send-BallQuestionAnswer $false
-      }
-    })
-    $win.Add_Loaded({
-      $script:approvalTopTimer = New-Object System.Windows.Threading.DispatcherTimer
-      $script:approvalTopTimer.Interval = [TimeSpan]::FromMilliseconds(1500)
-      $script:approvalTopTimer.Add_Tick({
-        try {
-          if ($script:approvalWindow -and -not $script:approvalWindow.IsDisposed) {
-            $w = $script:approvalWindow
-            $w.Topmost = $false
-            $w.Topmost = $true
-            $h = (New-Object System.Windows.Interop.WindowInteropHelper($w)).Handle
-            [void][DqcBallNative]::SetWindowPos($h, [DqcBallNative]::HWND_TOPMOST, 0, 0, 0, 0, 0x0053)
-            if (-not $script:approvalTopLogged) {
-              $script:approvalTopLogged = $true
-              Write-BallLog 'approval card raised'
-            }
-          }
-        } catch { Write-BallLog ("approval raise failed: {0}" -f $_) }
-      })
-      $script:approvalTopTimer.Start()
-      $win.Dispatcher.BeginInvoke([Action]{
-        try {
-          if ($script:approvalScroll -and $script:approvalExpand) {
-            if ($script:approvalScroll.ExtentHeight -le 172) {
-              $script:approvalExpand.Visibility = [System.Windows.Visibility]::Collapsed
-            }
-          }
-        } catch { }
-      }) | Out-Null
-      $timer = New-Object System.Windows.Threading.DispatcherTimer
-      $timer.Interval = [TimeSpan]::FromMinutes(10)
-      $timer.Add_Tick({
-        $timer.Stop()
-        Close-BallQuestion
-      })
-      $timer.Start()
-    })
-
-    $scaleX = if ($script:dpiX -gt 0) { $script:dpiX } else { 1 }
-    $anchor = $script:ball.PointToScreen((New-Object System.Windows.Point(0, 0)))
-    $ballLeftDip = $anchor.X / $scaleX
-    $ballTopDip = $anchor.Y / $scaleX
-    $area = [System.Windows.SystemParameters]::WorkArea
-    $win.Left = $ballLeftDip - 400
-    $win.Top = $ballTopDip - 120
-    if ($win.Left -lt $area.Left) { $win.Left = $area.Left + 8 }
-    if (($win.Left + 400) -gt $area.Right) { $win.Left = $area.Right - 400 }
-    if ($win.Top -lt $area.Top) { $win.Top = $area.Top + 8 }
-    if (($win.Top + 260) -gt $area.Bottom) { $win.Top = [Math]::Max($area.Top + 8, $area.Bottom - 260) }
-
-    $script:questionWindow = $win
-    $script:questionId = $Id
-    $win.Show()
-    $win.Activate()
-    # 内容高度只有 Show 之后才确定，按真实尺寸再夹一次，别让底部按钮落到屏外
-    try {
-      $realW = if ($win.ActualWidth -gt 0) { $win.ActualWidth } else { 400 }
-      $realH = if ($win.ActualHeight -gt 0) { $win.ActualHeight } else { 260 }
-      if (($win.Left + $realW) -gt $area.Right) { $win.Left = $area.Right - $realW - 8 }
-      if (($win.Top + $realH) -gt $area.Bottom) { $win.Top = $area.Bottom - $realH - 8 }
-      if ($win.Left -lt $area.Left) { $win.Left = $area.Left + 8 }
-      if ($win.Top -lt $area.Top) { $win.Top = $area.Top + 8 }
-      Write-BallLog ("question bubble placed: {0},{1} {2}x{3}" -f [int]$win.Left, [int]$win.Top, [int]$realW, [int]$realH)
-    } catch { }
-    Write-BallLog ("question bubble: {0} ({1} question(s))" -f $Id, @($Questions).Count)
-  } catch {
-    Write-BallLog "question bubble failed: $_"
-  }
-}
-
+# WPF 问答卡已废弃：问答由面板 dock 渲染，跨会话只走通知气泡（Show-BallNotice）
 function Close-BallApproval {
   try {
   } catch { }
@@ -2324,7 +2038,7 @@ function Show-BallNotice([string]$Title, [string]$Detail, [string]$SessionId, [s
     $body.Foreground = ConvertTo-BallBrush $muted
     [void]$stack.Children.Add($body)
     $hint = New-Object System.Windows.Controls.TextBlock
-    $hint.Text = '点一下切过去 · 2 分钟后自动收'
+    $hint.Text = if ($Action -eq 'open') { '点一下打开面板 · 2 分钟后自动收' } else { '点一下打开主窗口 · 2 分钟后自动收' }
     $hint.FontSize = 10
     $hint.Margin = New-Object System.Windows.Thickness(0, 8, 0, 0)
     $hint.Foreground = ConvertTo-BallBrush $muted
@@ -2411,7 +2125,7 @@ function Show-BallNotice([string]$Title, [string]$Detail, [string]$SessionId, [s
             }
           } catch { Write-BallLog ('notice click open panel failed: ' + $_) }
         } else {
-          Write-BallLog 'notice click -> hint only (no panel, would cancel question)'
+          try { Focus-MainWindow; Write-BallLog 'notice click -> focused main window' } catch { Write-BallLog ('notice click focus main failed: ' + $_) }
         }
       } catch { Write-BallLog ('notice click failed: ' + $_) }
       try { $win.Hide() } catch { }
@@ -3112,6 +2826,18 @@ function Stop-BallBalanceRequest {
 }
 
 function Start-BallBalanceRequest {
+  # balance cache (page-independent): host writes balance.json via ctx.get('deepseekAccount')
+  $cachePath = Join-Path $script:root 'balance.json'
+  if (Test-Path -LiteralPath $cachePath) {
+    try {
+      $cached = Get-Content -LiteralPath $cachePath -Raw -Encoding UTF8 | ConvertFrom-Json
+      $age = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - [long]$cached.at
+      if ($age -ge 0 -and $age -lt 90000 -and $null -ne $cached.payload) {
+        Set-BallTipRows -Rows (Get-BallBalanceRows $cached.payload)
+        return
+      }
+    } catch { }
+  }
   if ([string]::IsNullOrWhiteSpace($script:balanceUrl)) { return }
   Stop-BallBalanceRequest
   $script:balanceGeneration++
@@ -3402,7 +3128,19 @@ try {
       # Toggle: a click opens the chat, a click while it is open hides it again.
       # The hidden window keeps its warm WebView, so reopening stays instant.
       $chatForm = $script:chatForm
-      if ($chatForm -and -not $chatForm.IsDisposed -and $chatForm.Visible) {
+      # ball toggle on-screen guard: 预热窗 Visible=true 但可能停在屏外，不能只看 Visible
+$dqOnScreen = $false
+if ($chatForm -and -not $chatForm.IsDisposed) {
+  try {
+    $dqRect = $chatForm.Bounds
+    $dqWa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+    $dqOnScreen = ($dqRect.Width -gt 40 -and $dqRect.Height -gt 40 -and
+      $dqRect.Right -gt $dqWa.Left -and $dqRect.Left -lt $dqWa.Right -and
+      $dqRect.Bottom -gt $dqWa.Top -and $dqRect.Top -lt $dqWa.Bottom)
+    if ($chatForm.WindowState -eq [System.Windows.Forms.FormWindowState]::Minimized) { $dqOnScreen = $false }
+  } catch { }
+}
+if ($chatForm -and -not $chatForm.IsDisposed -and $chatForm.Visible -and $dqOnScreen) {
         Write-BallLog 'ball click hide'
         Hide-ChatWindow
         return
